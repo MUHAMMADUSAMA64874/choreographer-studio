@@ -69,7 +69,10 @@ test('a link becomes the dance from its video, and opens at once the next time',
     await page.getByRole('button', { name: 'Copy this dance' }).click();
   };
   await copy();
-  await expect(page.locator('.song strong')).toHaveText('Test video', { timeout: 180_000 });
+  // Whichever comes first: the dance, or the reason there is none.
+  await expect(page.locator('.studio-error').or(page.getByText('Steps from the video'))).toBeVisible({ timeout: 180_000 });
+  await expect(page.locator('.studio-error')).toHaveCount(0);
+  await expect(page.locator('.song strong')).toHaveText('Test video');
   await expect(page.locator('.studio-notice')).toContainText(/Tracked [1-9]/);
   await expect(page.getByText('Steps from the video')).toBeVisible();
   const bpm = parseFloat(await page.locator('.song-tempo').innerText());
