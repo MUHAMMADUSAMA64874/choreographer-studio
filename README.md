@@ -2,6 +2,8 @@
 
 Give it a song and it teaches you a dance. A 3D robot performs steps matched to the beat and mood of your music, and your camera can check how well you follow.
 
+**Try it now: https://choreographer-studio.pages.dev**
+
 ![Choreographer Studio](docs/studio.png)
 
 **Everything runs in your browser.** Your songs and videos are never uploaded, and you do not need an account or an API key.
