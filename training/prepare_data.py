@@ -1,8 +1,9 @@
 """Build the training set for the AI dance: beat-aligned keyframes of 8 counts.
 
-Two sources, both free to use in a product (see NOTICE):
+Sources that are free to use in a product (see NOTICE):
 1. Dance recordings from the CMU Graphics Lab Motion Capture Database, as BVH.
 2. Dances written by this project's own planner (engine/adaptive.py).
+3. Steps people saved from videos of their own dancing (Library, Save my steps), with --shared FOLDER.
 
     git clone --depth 1 https://github.com/una-dinosauria/cmu-mocap
     python training/prepare_data.py --cmu cmu-mocap/data
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import re
 import sys
 from pathlib import Path
@@ -25,7 +27,7 @@ sys.path.insert(0, str(ROOT / "engine"))
 
 from adaptive import compose_adaptive  # noqa: E402
 from beat_analyzer import rebuild_beat_grid  # noqa: E402
-from learned_motion import KEYFRAMES, STYLE_NAMES  # noqa: E402
+from learned_motion import KEYFRAMES, STYLE_NAMES, _decode_6d  # noqa: E402
 from rig import JOINT_NAMES, _continuous_quats, _leg_geometry, _mix_rotations  # noqa: E402
 
 PARENT = [-1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 12, 13, 14, 16, 17, 18, 19]
@@ -150,6 +152,7 @@ def main() -> None:
     parser.add_argument("--cmu", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=ROOT / "training" / "motion_dataset.npz")
     parser.add_argument("--written", type=int, default=24, help="written songs per style")
+    parser.add_argument("--shared", type=Path, help="folder of step files saved from the site")
     args = parser.parse_args()
     x, style, moved, tempo, source = [], [], [], [], []
 
@@ -179,6 +182,16 @@ def main() -> None:
             marks = np.array(song["beats"]) * dance["fps"]
             total += add(windows(dance["rotations"], dance["roots"], marks, 4), name, song["bpm"], f"{name}-{n}")
         print(f"Written: {name}, {total} phrases")
+    for path in sorted(args.shared.glob("*.json")) if args.shared else ():
+        data = json.loads(path.read_text())
+        for n, song in enumerate(data["steps"]):
+            keys = np.asarray(song["keys"], np.float32).reshape(-1, KEYFRAMES, 135)
+            if not np.isfinite(keys).all() or np.abs(keys).max() > 3:
+                raise ValueError(f"{path.name} holds unusable steps")
+            q = _decode_6d(keys[..., :132].reshape(-1, KEYFRAMES, 22, 6))
+            turned = np.arccos(np.clip(np.abs(np.sum(q[:, 1:] * q[:, :-1], axis=-1)), 0, 1)).mean(axis=(1, 2))
+            add(zip(keys, turned.tolist()), "indian", song["bpm"], f"{path.stem}-{n}")
+        print(f"Shared: {path.name}")
     moved = np.asarray(moved)
     cond = np.zeros((len(x), len(STYLE_NAMES) + 2), np.float32)
     cond[np.arange(len(x)), style] = 1

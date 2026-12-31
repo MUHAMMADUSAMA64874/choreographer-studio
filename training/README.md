@@ -12,4 +12,4 @@ cp training/runs/motion/motion_flow.onnx public/models/motion.onnx
 
 A normal computer is enough. Training continues where it stopped if you run it again.
 
-**The best way to improve it is more real dance.** CMU has only a few minutes of Indian dance. If you can record dancers who agree in writing to this use, open an issue.
+**The best way to improve it is more real dance.** CMU has only a few minutes of Indian dance. If you can record dancers who agree in writing to this use, open an issue. On the site, **Library, Save my steps** saves what Studio learned from your own dance videos. Put those files in a folder and add `--shared FOLDER` to `prepare_data.py`. Steps copied from YouTube are never included, because they belong to their choreographers.
