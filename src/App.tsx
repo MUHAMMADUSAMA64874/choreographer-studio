@@ -404,7 +404,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
               <Suspense fallback={<div className="stage-loading" role="status">Preparing the 3D stage…</div>}>
                 <Stage3D choreo={choreo} currentTimeRef={currentTimeRef} mirror={mirror} showSkeleton={showSkeleton}
                   cameraPreset={cameraPreset} audioRef={audioRef} liveScore={liveScore} isPracticing={isPracticing}
-                  skin={skin} showSync={showSync} />
+                  skin={skin} showSync={showSync} paused={!!tracking} />
               </Suspense>
             </ErrorBoundary>
             {/* This credit is the attribution required by the licence. Keep it visible. */}
