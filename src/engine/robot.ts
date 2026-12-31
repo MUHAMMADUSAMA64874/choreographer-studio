@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { JOINT_NAMES, JOINT_PARENTS, REST_OFFSETS, TOE_TIP, type JointName } from './joints';
 
 export type Skin = { body: string; joints: string; trim: string; glow: string };
@@ -14,12 +14,12 @@ export type Robot = {
 
 /** Studio's own dancer, built from simple shapes in the T-pose of REST_OFFSETS. */
 export function buildRobot(skin: Skin): Robot {
-  const shell = new THREE.MeshPhysicalMaterial({ color: skin.body, roughness: .34, metalness: .05, clearcoat: .6, clearcoatRoughness: .3 });
-  const trim = new THREE.MeshPhysicalMaterial({ color: skin.trim, roughness: .38, metalness: .1, clearcoat: .5, clearcoatRoughness: .3 });
+  const shell = new THREE.MeshStandardMaterial({ color: skin.body, roughness: .3, metalness: .08 });
+  const trim = new THREE.MeshStandardMaterial({ color: skin.trim, roughness: .32, metalness: .1 });
   const dark = new THREE.MeshStandardMaterial({ color: skin.joints, roughness: .55, metalness: .35 });
   const steel = new THREE.MeshStandardMaterial({ color: '#8d929a', roughness: .28, metalness: .95 });
   const brass = new THREE.MeshStandardMaterial({ color: '#d9a033', roughness: .25, metalness: .9 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: '#05080b', roughness: .08, metalness: .3, clearcoat: 1 });
+  const glass = new THREE.MeshStandardMaterial({ color: '#05080b', roughness: .06, metalness: .5 });
   const glow = new THREE.MeshStandardMaterial({ color: skin.glow, emissive: skin.glow, emissiveIntensity: .6, roughness: .4 });
 
   const bones = Object.fromEntries(JOINT_NAMES.map(name => [name, new THREE.Bone()])) as unknown as Robot['bones'];
@@ -37,16 +37,16 @@ export function buildRobot(skin: Skin): Robot {
     bones[joint].add(mesh);
     return mesh;
   }
-  const ball = (r: number) => new THREE.SphereGeometry(r, 28, 20);
-  const box = (x: number, y: number, z: number, r: number) => new RoundedBoxGeometry(x, y, z, 5, r);
+  const ball = (r: number) => new THREE.SphereGeometry(r, r > .06 ? 26 : 14, r > .06 ? 18 : 10);
+  const box = (x: number, y: number, z: number, r: number) => new RoundedBoxGeometry(x, y, z, 2, r);
   /** A turned shape from [distance along the bone, radius] pairs, drawn downwards from the joint. */
   const turned = (profile: [number, number][]) => {
     const curve = new THREE.SplineCurve(profile.map(([along, r]) => new THREE.Vector2(r, -along)));
-    return new THREE.LatheGeometry([new THREE.Vector2(0, -profile[0][0]), ...curve.getPoints(22), new THREE.Vector2(0, -profile.at(-1)![0])].reverse(), 32);
+    return new THREE.LatheGeometry([new THREE.Vector2(0, -profile[0][0]), ...curve.getPoints(profile.length > 3 ? 13 : 5), new THREE.Vector2(0, -profile.at(-1)![0])].reverse(), 26);
   };
 
-  const ring = (r: number, tube: number) => new THREE.TorusGeometry(r, tube, 10, 36);
-  const rod = (r: number, length: number) => new THREE.CylinderGeometry(r, r, length, 14);
+  const ring = (r: number, tube: number) => new THREE.TorusGeometry(r, tube, 6, 28);
+  const rod = (r: number, length: number) => new THREE.CylinderGeometry(r, r, length, 10);
   /** A flat screw head facing the audience. */
   const screw = (joint: JointName, x: number, y: number, z: number) => {
     put(joint, new THREE.CylinderGeometry(.0055, .0055, .004, 6), steel, x, y, z).rotation.x = Math.PI / 2;
@@ -145,14 +145,14 @@ export function buildRobot(skin: Skin): Robot {
     [-.026, -.009, .009, .026].forEach((z, i) => {
       const length = [.030, .037, .034, .025][i];
       put(j('Hand'), ball(.0085), steel, sign * .088, .002, -z);
-      const near = put(j('Hand'), new THREE.CapsuleGeometry(.0078, length * .5, 6, 12), shell, sign * (.093 + length * .35), 0, -z);
+      const near = put(j('Hand'), new THREE.CapsuleGeometry(.0078, length * .5, 3, 8), shell, sign * (.093 + length * .35), 0, -z);
       near.rotation.z = sign * (Math.PI / 2 - .10);
-      const far = put(j('Hand'), new THREE.CapsuleGeometry(.0068, length * .6, 6, 12), dark, sign * (.101 + length * 1.05), -.006, -z);
+      const far = put(j('Hand'), new THREE.CapsuleGeometry(.0068, length * .6, 3, 8), dark, sign * (.101 + length * 1.05), -.006, -z);
       far.rotation.z = sign * (Math.PI / 2 - .26);
     });
-    const thumb = put(j('Hand'), new THREE.CapsuleGeometry(.009, .018, 6, 12), shell, sign * .046, -.004, .043);
+    const thumb = put(j('Hand'), new THREE.CapsuleGeometry(.009, .018, 3, 8), shell, sign * .046, -.004, .043);
     thumb.rotation.set(Math.PI / 2, 0, -sign * .75);
-    const tip = put(j('Hand'), new THREE.CapsuleGeometry(.0075, .016, 6, 12), dark, sign * .064, -.007, .062);
+    const tip = put(j('Hand'), new THREE.CapsuleGeometry(.0075, .016, 3, 8), dark, sign * .064, -.007, .062);
     tip.rotation.set(Math.PI / 2, 0, -sign * .75);
 
     // Thigh: a shell split by a dark side channel
@@ -186,7 +186,7 @@ export function buildRobot(skin: Skin): Robot {
       put(j('Foot'), ring(.0385, .005), trim, 0, y, 0).rotation.x = Math.PI / 2;
       for (let i = 0; i < 12; i++) {
         const a = (i + row / 2) * Math.PI / 6;
-        put(j('Foot'), new THREE.SphereGeometry(.0088, 12, 9), brass, Math.sin(a) * .046, y - .004, Math.cos(a) * .046);
+        put(j('Foot'), new THREE.SphereGeometry(.0088, 7, 5), brass, Math.sin(a) * .046, y - .004, Math.cos(a) * .046);
       }
     }
     // Shoe
@@ -210,8 +210,9 @@ export function buildRobot(skin: Skin): Robot {
         mesh.geometry.dispose();
         return flat.applyMatrix4(mesh.matrix);
       });
-      const merged = new THREE.Mesh(mergeGeometries(shapes), material);
-      merged.castShadow = merged.receiveShadow = true;
+      const merged = new THREE.Mesh(mergeVertices(mergeGeometries(shapes)), material);
+      merged.receiveShadow = true;
+      merged.castShadow = material === shell || material === dark; // the rest lies inside their shadow
       shapes.forEach(shape => shape.dispose());
       bones[name].remove(...same);
       bones[name].add(merged);
