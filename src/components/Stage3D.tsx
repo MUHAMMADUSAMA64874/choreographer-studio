@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, Environment, Grid, Lightformer, OrbitControls } from '@react-three/drei';
+import { ContactShadows, Environment, Lightformer, OrbitControls } from '@react-three/drei';
 import { beatAt } from '../engine/beatClock';
 import { createQualityGuard } from '../engine/qualityGuard';
 import { createSyncMeter } from '../engine/syncMeter';
@@ -28,13 +28,13 @@ const TARGET_Y = 1.05;
 const CAMERA_HEIGHT = 1.30;
 const AZIMUTH = { front: 0, back: Math.PI, side: Math.PI / 2 };
 const SKINS: Record<string, Skin> = {
-  classic: { body: '#d5e1ec', joints: '#12202b', glow: '#36e0ce' },
-  signal: { body: '#f2dfba', joints: '#2b2110', glow: '#ffb020' },
-  crimson: { body: '#ecd9d9', joints: '#2b1016', glow: '#fb7185' },
+  classic: { body: '#eceae6', joints: '#231f29', trim: '#b0124f', glow: '#ffc13d' },
+  signal: { body: '#e3b04a', joints: '#2b2110', trim: '#1f6b5e', glow: '#fff3d0' },
+  crimson: { body: '#b8174f', joints: '#2b1016', trim: '#e8dccb', glow: '#ffc13d' },
 };
 const skinTheme = (skin?: string) => SKINS[skin ?? 'classic'] ?? SKINS.classic;
 
-function limbScoreColor(score: number | undefined, isPracticing: boolean, glow = '#36e0ce'): string {
+function limbScoreColor(score: number | undefined, isPracticing: boolean, glow = '#ffc13d'): string {
   if (!isPracticing || score === undefined) return glow;
   if (score >= 78) return '#34d399';
   if (score >= 55) return '#fbbf24';
@@ -76,44 +76,64 @@ function CameraRig({ preset }: { preset: CameraPreset }) {
     target={[0,TARGET_Y,0]} />;
 }
 
-function StudioStage({ choreo, currentTimeRef }: Pick<Stage3DProps,'choreo'|'currentTimeRef'>) {
-  const mat = useRef<THREE.MeshBasicMaterial>(null);
-  const ticks = useMemo(() => {
-    const positions = [];
-    for (let i=0; i<120; i++) {
-      const a = i * Math.PI / 60;
-      const r = i%15 === 0 ? 1.32 : i%5 === 0 ? 1.37 : 1.405;
-      for (const length of [r,1.435]) positions.push(Math.sin(a)*length,.005,Math.cos(a)*length);
+const HALL = 5.5;
+const WALL = 4;
+const DADO = 1.15;
+
+/** Narrow hardwood boards, drawn once. */
+function boards() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1024;
+  const pen = canvas.getContext('2d')!;
+  let seed = 7;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let row = 0; row < 32; row++) {
+    for (let x = -random() * 300; x < 1024;) {
+      const length = 220 + random() * 260;
+      pen.fillStyle = `hsl(${27 + random() * 5} ${38 + random() * 8}% ${50 + random() * 7}%)`;
+      pen.fillRect(x, row * 32, length - 1.5, 31);
+      x += length;
     }
-    return new Float32Array(positions);
-  },[]);
-  const reduce = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(3, 3);
+  texture.anisotropy = 8;
+  return texture;
+}
+
+/** A rehearsal hall: boards, two-tone painted walls and tape for the centre mark, which lights on the beat. */
+function RehearsalHall({ choreo, currentTimeRef }: Pick<Stage3DProps,'choreo'|'currentTimeRef'>) {
+  const tape = useMemo(() => new THREE.MeshBasicMaterial({ color: '#f4efe4' }), []);
+  const floor = useMemo(boards, []);
+  useEffect(() => () => { floor.dispose(); tape.dispose(); }, [floor, tape]);
+  const [rest, lit] = useMemo(() => [new THREE.Color('#f4efe4'), new THREE.Color('#ffc13d')], []);
   useFrame(() => {
-    if (!mat.current) return;
-    const { pulse } = beatAt(choreo.audio,currentTimeRef.current);
-    mat.current.opacity = .57 + (reduce.matches ? 0 : .4*pulse);
+    tape.color.lerpColors(rest, lit, beatAt(choreo.audio, currentTimeRef.current).pulse);
   });
   return (
-    <group scale={[.78,1,.78]}>
-      <mesh position={[0,-.017,0]} receiveShadow>
-        <cylinderGeometry args={[1.53,1.57,.032,144]} />
-        <meshStandardMaterial color="#1d272c" roughness={.62} metalness={.27} />
+    <group>
+      <mesh position={[0,-.004,0]} rotation={[-Math.PI/2,0,0]} receiveShadow>
+        <planeGeometry args={[HALL*2,HALL*2]} />
+        <meshStandardMaterial map={floor} roughness={.55} envMapIntensity={.35} />
       </mesh>
-      <mesh position={[0,.001,0]} rotation={[-Math.PI/2,0,0]}>
-        <ringGeometry args={[1.455,1.48,144]} />
-        <meshBasicMaterial ref={mat} color="#62f3df" toneMapped={false} transparent />
-      </mesh>
-      <lineSegments>
-        <bufferGeometry><bufferAttribute attach="attributes-position" args={[ticks,3]} /></bufferGeometry>
-        <lineBasicMaterial color="#98d8d1" transparent opacity={.45} />
-      </lineSegments>
-      <mesh position={[0,.002,0]} rotation={[-Math.PI/2,0,0]}>
-        <ringGeometry args={[1.508,1.514,144]} />
-        <meshBasicMaterial color="#98c9c9" transparent opacity={.65} />
-      </mesh>
+      {/* Only the far walls face the camera, so the near ones never block it. */}
+      {[0,1,2,3].map(i => <group key={i} rotation={[0,i*Math.PI/2,0]}>
+        <mesh position={[0,DADO/2,-HALL]}><planeGeometry args={[HALL*2,DADO]} /><meshBasicMaterial color="#3f6b63" /></mesh>
+        <mesh position={[0,DADO+.02,-HALL+.01]}><planeGeometry args={[HALL*2,.05]} /><meshBasicMaterial color="#2c4d47" /></mesh>
+        <mesh position={[0,(DADO+WALL)/2,-HALL]}><planeGeometry args={[HALL*2,WALL-DADO]} /><meshBasicMaterial color="#8fa8a0" /></mesh>
+        <mesh position={[0,.05,-HALL+.02]}><planeGeometry args={[HALL*2,.1]} /><meshBasicMaterial color="#5b3a22" /></mesh>
+      </group>)}
+      {[Math.PI/4,-Math.PI/4].map(turn => (
+        <mesh key={turn} material={tape} rotation={[-Math.PI/2,0,turn]}>
+          <planeGeometry args={[.5,.05]} />
+        </mesh>
+      ))}
     </group>
   );
 }
+
 function Robot({
   readout,
   showSkeleton,
@@ -226,16 +246,16 @@ function Robot({
       {showSkeleton && (
         <lineSegments ref={lineRef} frustumCulled={false} renderOrder={5}>
           <bufferGeometry><bufferAttribute attach="attributes-position" args={[points, 3]} /></bufferGeometry>
-          <lineBasicMaterial color="#38bdf8" transparent opacity={0.85} depthTest={false} />
+          <lineBasicMaterial color="#b0124f" transparent opacity={0.85} depthTest={false} />
         </lineSegments>
       )}
       <mesh ref={leftRingRef} rotation={[-Math.PI / 2, 0, 0]} position={[0.14, 0.004, 0]}>
         <ringGeometry args={[0.095, 0.122, 36]} />
-        <meshBasicMaterial ref={leftRingMatRef} color="#22d3ee" transparent opacity={0.45} />
+        <meshBasicMaterial ref={leftRingMatRef} color="#ffc13d" transparent opacity={0.45} />
       </mesh>
       <mesh ref={rightRingRef} rotation={[-Math.PI / 2, 0, 0]} position={[-0.14, 0.004, 0]}>
         <ringGeometry args={[0.095, 0.122, 36]} />
-        <meshBasicMaterial ref={rightRingMatRef} color="#22d3ee" transparent opacity={0.45} />
+        <meshBasicMaterial ref={rightRingMatRef} color="#ffc13d" transparent opacity={0.45} />
       </mesh>
       <group scale={[mirror ? -1 : 1, 1, 1]}>
         <primitive object={robot.root} />
@@ -289,12 +309,11 @@ export const Stage3D = React.memo(function Stage3D({
         camera={{position:[0,CAMERA_HEIGHT,RADIUS], fov:19.3}}>
         <QualityGuard onChange={setLevel} />
         <AudioSync audioRef={audioRef} currentTimeRef={currentTimeRef} />
-        <fog attach="fog" args={['#182126', 10, 20]} />
 
         <Environment resolution={256} frames={1}>
           <Lightformer form="rect" intensity={3.2} position={[0, 5, 4]} rotation={[Math.PI / 3, 0, 0]} scale={[9, 5, 1]} color="#fff7ed" />
-          <Lightformer form="rect" intensity={3.6} position={[-4.5, 2.5, 1]} rotation={[0, Math.PI / 2.2, 0]} scale={[3, 6, 1]} color="#7ceadd" />
-          <Lightformer form="rect" intensity={2.8} position={[4.5, 2.5, 1]} rotation={[0, -Math.PI / 2.2, 0]} scale={[3, 6, 1]} color="#b5ceff" />
+          <Lightformer form="rect" intensity={3.6} position={[-4.5, 2.5, 1]} rotation={[0, Math.PI / 2.2, 0]} scale={[3, 6, 1]} color="#fff1dc" />
+          <Lightformer form="rect" intensity={2.8} position={[4.5, 2.5, 1]} rotation={[0, -Math.PI / 2.2, 0]} scale={[3, 6, 1]} color="#e6eef2" />
           <Lightformer form="ring" intensity={1.2} position={[0, -3, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={10} color="#475569" />
         </Environment>
 
@@ -314,23 +333,10 @@ export const Stage3D = React.memo(function Stage3D({
         {/* Crisp front fill to illuminate face & hands */}
         <directionalLight position={[-2.2, 2.0, 4.0]} intensity={0.95} color="#e0f2fe" />
         {/* Colored rim lights */}
-        <pointLight position={[-2.4, 2.4, -1.4]} intensity={4.5} color="#43f5d9" />
-        <pointLight position={[2.4, 2.2, -1.4]} intensity={5.5} color="#a6caff" />
+        <pointLight position={[-2.4, 2.4, -1.4]} intensity={3} color="#ffe2b8" />
+        <pointLight position={[2.4, 2.2, -1.4]} intensity={5.5} color="#ffffff" />
 
-        <Grid
-          position={[0, -0.05, 0]}
-          args={[16, 16]}
-          cellSize={0.5}
-          cellThickness={0.5}
-          cellColor="#29444c"
-          sectionSize={2}
-          sectionThickness={1}
-          sectionColor="#35565e"
-          fadeDistance={8}
-          fadeStrength={2}
-        />
-
-        <StudioStage choreo={choreo} currentTimeRef={currentTimeRef} />
+        <RehearsalHall choreo={choreo} currentTimeRef={currentTimeRef} />
         {quality.contact && <ContactShadows position={[0, 0.003, 0]} opacity={.8} resolution={256} scale={4.4} blur={1.7} far={1.1} />}
 
         <Robot
@@ -342,8 +348,8 @@ export const Stage3D = React.memo(function Stage3D({
         <CameraRig preset={cameraPreset} />
       </Canvas>
       {testing && <pre key={choreo.meta.id} ref={readout}
-        className="pointer-events-none absolute top-12 left-2 max-w-52 rounded-lg bg-black/70 p-2 text-[11px] leading-4 whitespace-pre-wrap text-white">
-        Robot · Waiting for beats
+        className="pointer-events-none absolute top-12 left-2 max-w-52 rounded-lg bg-black/80 p-2 text-xs leading-4 whitespace-pre-wrap text-[#fff]">
+        Robot, waiting for beats
       </pre>}
     </div>
   );

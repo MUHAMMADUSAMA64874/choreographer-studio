@@ -32,9 +32,9 @@ const POSE_CONNECTIONS: [number, number][] = [
 ];
 
 function limbColor(score: number): string {
-  if (score >= 78) return '#34d399';
-  if (score >= 55) return '#fbbf24';
-  return '#fb7185';
+  if (score >= 78) return '#137a45';
+  if (score >= 55) return '#9a5b00';
+  return '#b3202c';
 }
 
 const RATING: Record<string, string> = { perfect: 'Perfect', good: 'Good', miss: 'Keep trying' };
@@ -183,7 +183,7 @@ export const WebcamCoach: React.FC<WebcamCoachProps> = ({
           }
 
           if (lm) {
-            const activeStroke = frameScore ? limbColor(frameScore.overall) : '#22d3ee';
+            const activeStroke = frameScore ? limbColor(frameScore.overall) : '#ffc13d';
             ctx.lineWidth = 3;
             ctx.strokeStyle = activeStroke;
             for (const [a, b] of POSE_CONNECTIONS) {

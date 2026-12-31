@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileJson, X } from 'lucide-react';
 import type { AudioAnalysis, ChoreoV1 } from '../types/choreo';
-import { deleteSong as forgetSong, listSongs } from '../engine/studio';
+import { deleteSong as forgetSong, listSongs, stepsToShare } from '../engine/studio';
 import { previewGrid } from '../engine/beatClock';
 import { formatBpm, formatTitle } from '../engine/format';
 
@@ -14,7 +14,7 @@ interface Props {
   busy: string;
   error: string;
   onImportChoreoFile: (file: File) => void;
-  onLoadSong: (songId: string) => void;
+  onLoadSong: (songId: string, youtubeId?: string) => void;
   onClose: () => void;
 }
 
@@ -22,7 +22,8 @@ interface SongSummary {
   songId: string;
   title: string;
   bpm: number;
-  sizeBytes: number;
+  sizeBytes?: number;
+  youtubeId?: string;
   hasDance: boolean;
 }
 
@@ -75,12 +76,19 @@ export function SettingsDialog({open, analysis, bpm, offset, dance, busy, error,
   }, [open]);
   const grid = analysis && previewGrid(analysis, analysis.durationSec, bpm, offset);
 
-  function saveDance() {
+  function save(name: string, data: unknown) {
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(dance)], { type: 'application/json' }));
-    link.download = `${dance.meta.title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'dance'}.json`;
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+    link.download = name + '.json';
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+  }
+
+  const saveDance = () => save(dance.meta.title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'dance', dance);
+  async function shareSteps() {
+    const steps = await stepsToShare().catch(() => []);
+    if (steps.length) save('my dance steps', { format: 'choreographer-steps-1', steps });
+    else setLibraryError('There are no steps of your own yet. Add a video file of your own dance first.');
   }
 
   return <dialog ref={ref} aria-labelledby="dance-dialog-title"
@@ -108,10 +116,10 @@ export function SettingsDialog({open, analysis, bpm, offset, dance, busy, error,
           <ul className="space-y-1.5">
             {songs.map(song => <li key={song.songId} className="flex items-center gap-2">
               <button type="button" className="min-w-0 flex-1 text-left hover:text-white disabled:opacity-50" disabled={!!busy}
-                onClick={() => onLoadSong(song.songId)} title={song.title}>
+                onClick={() => onLoadSong(song.songId, song.youtubeId)} title={song.title}>
                 <span className="block truncate text-[15px] font-medium text-white">{formatTitle(song.title)}</span>
                 <span className="font-mono-tech text-[13px] text-slate-400">
-                  {formatBpm(song.bpm)} BPM, {Math.round(song.sizeBytes / 1048576)} MB{song.hasDance ? ', saved dance' : ''}
+                  {formatBpm(song.bpm)} BPM, {song.sizeBytes ? Math.round(song.sizeBytes / 1048576) + ' MB' : 'YouTube'}{song.hasDance ? ', saved dance' : ''}
                 </span>
               </button>
               {<button type="button" className={secondary} disabled={!!busy}
@@ -146,6 +154,13 @@ export function SettingsDialog({open, analysis, bpm, offset, dance, busy, error,
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4">
           <span className="text-slate-400">Keep this routine, or send it to someone with the same recording.</span>
           <button className={secondary} disabled={!!busy} onClick={saveDance}><Download size={15} /> Save dance file</button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+          <div className="max-w-sm flex-1 basis-48">
+            <h3 className="mb-1 font-semibold text-white">Help the robot dance better</h3>
+            <p>Save the steps learned from videos of your own dancing, then attach the file to <a className="underline" target="_blank" rel="noreferrer" href="https://github.com/MUHAMMADUSAMA64874/choreographer-studio/issues/new?template=dance_steps.md">a GitHub issue</a>. It holds joint positions only, no picture or sound. Steps copied from YouTube are left out.</p>
+          </div>
+          <button type="button" className={secondary} disabled={!!busy} onClick={() => void shareSteps()}><Download size={15} /> Save my steps</button>
         </div>
         <p className="border-t border-white/10 pt-4 text-slate-400">Songs, dances and learned steps stay in this browser. Clearing its site data removes them. <a className="underline hover:text-white" href="/NOTICE.txt" target="_blank">Licences and credits</a></p>
         {busy && <p role="status" className="text-cyan-200">{busy}</p>}

@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowRight, AudioLines, Check, Clapperboard, ExternalLink, FileMusic, Link2, LockKeyhole, Paperclip, RotateCw, Upload, X } from 'lucide-react';
+import { ArrowRight, AudioLines, Check, Clapperboard, ExternalLink, FileMusic, LockKeyhole, Paperclip, RotateCw, Upload, X } from 'lucide-react';
 import { parseVideoDuration, parseYouTubeId } from '../engine/youtube';
 import { videoFileError } from '../engine/videoPose';
+import { canWatch } from '../engine/watch';
 import './SongPicker.css';
 
 export type VideoChoice = { id: string; title: string; bpm: number; offset: number };
@@ -13,6 +14,7 @@ interface Props {
   onFile: (file: File) => void;
   onLearn?: (files: File[]) => void;
   onVideo: (video: VideoChoice, file?: File) => void;
+  onCopy: (video: VideoChoice) => void;
   onExternal: (video: VideoChoice, duration: number) => void;
   failedVideo?: FailedVideo | null;
 }
@@ -94,7 +96,7 @@ export function AudioPicker({ onFile, file, onRemove, compactLabel }: AudioProps
       </> : <>
         <AudioLines size={38} strokeWidth={1.6} />
         <strong>Drop your song here</strong>
-        <span id={errorId + '-formats'}>MP3, WAV, OGG, M4A, FLAC, AAC or WebM · Up to 80 MB</span>
+        <span id={errorId + '-formats'}>MP3, WAV, OGG, M4A, FLAC, AAC or WebM, up to 80 MB</span>
         <span className="picker-action"><Upload size={16} /> Choose audio file</span>
       </>}
     </button>
@@ -108,11 +110,11 @@ function formatDuration(seconds?: number) {
   return Math.floor(rounded / 60) + ':' + String(rounded % 60).padStart(2, '0');
 }
 
-type VideoFormProps = Pick<Props, 'onVideo' | 'onFile' | 'onExternal' | 'failedVideo'> & {
+type VideoFormProps = Pick<Props, 'onVideo' | 'onCopy' | 'onFile' | 'onExternal' | 'failedVideo'> & {
   chooseLocal: () => void;
 };
 
-function VideoForm({ onVideo, onFile, onExternal, failedVideo, chooseLocal }: VideoFormProps) {
+function VideoForm({ onVideo, onCopy, onFile, onExternal, failedVideo, chooseLocal }: VideoFormProps) {
   const linkInput = useRef<HTMLInputElement>(null);
   const durationInput = useRef<HTMLInputElement>(null);
   const errorId = useId();
@@ -126,6 +128,7 @@ function VideoForm({ onVideo, onFile, onExternal, failedVideo, chooseLocal }: Vi
     songs.find(item => item.id === previous?.id)?.separate));
   const [error, setError] = useState<'link' | 'duration' | null>(null);
   const id = parseYouTubeId(url);
+  const copies = canWatch();
   const song = songs.find(item => item.id === id);
   const failure = previous?.id === id ? failedVideo : null;
 
@@ -153,11 +156,13 @@ function VideoForm({ onVideo, onFile, onExternal, failedVideo, chooseLocal }: Vi
     }
     const choice = {
       id,
-      title: failure?.choice.title ?? song?.title ?? 'YouTube · ' + id,
+      title: failure?.choice.title ?? song?.title ?? 'YouTube ' + id,
       bpm: !external && file ? song?.bpm ?? 120 : Number(bpm),
       offset: !external && file ? 0 : Number(offset) / 1000,
     };
-    const retry = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'retry';
+    const button = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
+    if (button === 'copy') return onCopy(choice);
+    const retry = button === 'retry';
     if (!external || retry) return onVideo(choice, file);
     const seconds = parseVideoDuration(duration);
     if (!seconds) {
@@ -186,10 +191,18 @@ function VideoForm({ onVideo, onFile, onExternal, failedVideo, chooseLocal }: Vi
       {songs.map(item => <button key={item.id} type="button" aria-pressed={id === item.id}
         onClick={() => changeUrl(watchUrl(item.id))}>
         {item.title}
-        <span>{id === item.id && <Check size={13} />}{item.bpm} BPM</span>
+        {id === item.id && <Check size={15} />}
       </button>)}
     </div>
     {failure && <p className="picker-failure" role="alert">{failure.message}</p>}
+    {copies ? <>
+      <button type="submit" value="copy" className="picker-action">Copy this dance</button>
+      <p>Your browser asks to share this tab. Choose <b>Allow</b> with tab audio on. The video plays once from start to end while the robot learns the steps. Next time it opens at once.</p>
+      <p>Best with one dancer in full view. Where the camera cuts away, Studio fills in its own steps. Only the movement and the beat are kept, no picture or sound.</p>
+    </> : <p>Copying a dance from a link needs Chrome or Edge on a computer. On this device, use <b>Video file</b>.</p>}
+    <details className="picker-own" open={!!failure || !copies}>
+    <summary>Use the link for music only</summary>
+    <div className="picker-form">
     {external ? <p><b>Play in another tab.</b> {song?.separate ? 'This video may block embedding. Check the length and tempo.' : 'Enter the video length.'} Start each player separately.
       The dance runs silently. Pause or skip in both tabs to stay in sync.</p>
       : <p>YouTube plays the audio. Studio doesn’t extract it.</p>}
@@ -229,13 +242,14 @@ function VideoForm({ onVideo, onFile, onExternal, failedVideo, chooseLocal }: Vi
     </div> : id && <button type="button" className="picker-switch" onClick={() => {setExternal(!external); setError(null);}}>
       {external ? 'Use the embedded player' : 'Practice with YouTube in another tab'}
     </button>}
+    </div></details>
   </form>;
 }
 
 const sources = [
-  { name: 'Local file', icon: FileMusic, id: 0 },
-  { name: 'YouTube link', icon: Link2, id: 1 },
-  { name: 'Dance video', icon: Clapperboard, id: 2 },
+  { name: 'YouTube link', id: 1 },
+  { name: 'Video file', id: 2 },
+  { name: 'Audio only', id: 0 },
 ];
 
 function LearnPanel({ onLearn }: { onLearn: (files: File[]) => void }) {
@@ -258,21 +272,21 @@ function LearnPanel({ onLearn }: { onLearn: (files: File[]) => void }) {
       onDragLeave={() => setDragging(false)}
       onDrop={event => { event.preventDefault(); setDragging(false); select(event.dataTransfer.files); }}>
       <Clapperboard size={38} strokeWidth={1.6} />
-      <strong>Learn steps from your videos</strong>
+      <strong>Drop the song’s video here</strong>
       <span>One dancer, head to toe, few camera cuts. MP4, MOV or WebM</span>
       <span className="picker-action"><Upload size={16} /> Choose dance videos</span>
     </button>
     {error && <p role="alert">{error}</p>}
-    <p>Choose clips with a clear soundtrack. Studio saves complete 8-counts to your step library. Once you have two, choose Remix my video steps under Movement. Importing videos does not retrain the AI model.</p>
+    <p>The robot copies the dancer step by step. Where the camera cuts away, Studio fills in its own steps.</p>
     <p className="picker-privacy"><LockKeyhole size={15} />The video stays in this browser. Studio keeps only the movement and the soundtrack, also here.</p>
   </>;
 }
 
-export function SongPicker({ open, onClose, onFile, onLearn, onVideo, onExternal, failedVideo }: Props) {
+export function SongPicker({ open, onClose, onFile, onLearn, onVideo, onCopy, onExternal, failedVideo }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const uid = useId();
   const [chosenTab, setTab] = useState<number | null>(null);
-  const tab = chosenTab ?? (failedVideo ? 1 : 0);
+  const tab = chosenTab ?? 1;
 
   useEffect(() => {
     const dialog = ref.current;
@@ -289,7 +303,7 @@ export function SongPicker({ open, onClose, onFile, onLearn, onVideo, onExternal
     {...({ closedby: 'any' } as Record<string, string>)}
     onClose={event => { if (open && !event.currentTarget.open) onClose(); }}>
     <header>
-      <h2 id={uid}>Choose a song</h2>
+      <h2 id={uid}>Add a song</h2>
       <button type="button" aria-label="Close song picker" onClick={onClose}><X size={19} /></button>
     </header>
     <div role="tablist" aria-label="Song source" onKeyDown={event => {
@@ -301,23 +315,24 @@ export function SongPicker({ open, onClose, onFile, onLearn, onVideo, onExternal
       setTab(sources[next].id);
       event.currentTarget.querySelectorAll('button')[next].focus();
     }}>
-      {sources.map(({ name, icon: Icon, id: index }) => (
+      {sources.map(({ name, id: index }) => (
         <button key={name} type="button" role="tab" id={uid + '-tab-' + index}
           aria-selected={index === tab} aria-controls={uid + '-panel-' + index}
           tabIndex={index === tab ? 0 : -1} onClick={() => setTab(index)}>
-          <Icon size={17} />{name}
+          {name}
         </button>
       ))}
     </div>
     <div role="tabpanel" id={uid + '-panel-0'} aria-labelledby={uid + '-tab-0'} hidden={tab !== 0}>
       {open && <AudioPicker onFile={onFile} />}
+      <p>There is no video to copy here, so Studio makes up the steps from the music.</p>
       <p className="picker-privacy"><LockKeyhole size={15} />Your song is measured and stored in this browser. It is never uploaded.</p>
     </div>
     {<div role="tabpanel" id={uid + '-panel-1'} aria-labelledby={uid + '-tab-1'} hidden={tab !== 1}>
-      {open && <VideoForm key={failedVideo?.choice.id} onVideo={onVideo} onFile={onFile} onExternal={onExternal}
+      {open && <VideoForm key={failedVideo?.choice.id} onVideo={onVideo} onCopy={onCopy} onFile={onFile} onExternal={onExternal}
         failedVideo={failedVideo} chooseLocal={() => {
           setTab(0);
-          ref.current?.querySelector<HTMLButtonElement>('[role="tab"]')?.focus();
+          ref.current?.querySelector<HTMLButtonElement>('[role="tab"]:last-child')?.focus();
         }} />}
     </div>}
     <div role="tabpanel" id={uid + '-panel-2'} aria-labelledby={uid + '-tab-2'} hidden={tab !== 2}>
