@@ -21,6 +21,8 @@ interface Stage3DProps {
   isPracticing: boolean;
   skin?: string;
   showSync?: boolean;
+  /** Stops drawing, so the body tracker gets the whole machine. */
+  paused?: boolean;
 }
 
 const RADIUS = 8;
@@ -99,7 +101,7 @@ function boards() {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(3, 3);
-  texture.anisotropy = 8;
+  texture.anisotropy = 4;
   return texture;
 }
 
@@ -116,7 +118,7 @@ function RehearsalHall({ choreo, currentTimeRef }: Pick<Stage3DProps,'choreo'|'c
     <group>
       <mesh position={[0,-.004,0]} rotation={[-Math.PI/2,0,0]} receiveShadow>
         <planeGeometry args={[HALL*2,HALL*2]} />
-        <meshStandardMaterial map={floor} roughness={.55} envMapIntensity={.35} />
+        <meshLambertMaterial map={floor} />
       </mesh>
       {/* Only the far walls face the camera, so the near ones never block it. */}
       {[0,1,2,3].map(i => <group key={i} rotation={[0,i*Math.PI/2,0]}>
@@ -298,6 +300,7 @@ export const Stage3D = React.memo(function Stage3D({
   isPracticing,
   skin,
   showSync,
+  paused,
 }: Stage3DProps) {
   const testing = !!showSync;
   const [level, setLevel] = useState(QUALITY.length - 1);
@@ -305,7 +308,7 @@ export const Stage3D = React.memo(function Stage3D({
   const readout = useRef<HTMLPreElement>(null);
   return (
     <div className="relative h-full w-full overflow-hidden">
-      <Canvas shadows dpr={Math.min(quality.dpr, Math.max(1, window.devicePixelRatio))} gl={{alpha:true,antialias:true}}
+      <Canvas frameloop={paused ? 'never' : 'always'} shadows dpr={Math.min(quality.dpr, Math.max(1, window.devicePixelRatio))} gl={{alpha:true,antialias:true}}
         camera={{position:[0,CAMERA_HEIGHT,RADIUS], fov:19.3}}>
         <QualityGuard onChange={setLevel} />
         <AudioSync audioRef={audioRef} currentTimeRef={currentTimeRef} />
