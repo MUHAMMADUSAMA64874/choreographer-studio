@@ -25,7 +25,7 @@ public/models/motion.onnx
   The recordings are not in this repository. BVH conversion by B. Hahne (cgspeed.com).
 
 public/fonts
-  Instrument Sans. Copyright 2022 The Instrument Sans Project Authors. SIL Open Font License 1.1.
+  Anek Latin. Copyright 2021 The Anek Project Authors. SIL Open Font License 1.1.
   See public/fonts/OFL.txt.
 
 engine/dsp.py
