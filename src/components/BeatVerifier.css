@@ -59,7 +59,7 @@
   min-height: 44px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 4px;
   background: var(--control);
   color: var(--text);
   cursor: pointer;
@@ -91,10 +91,10 @@
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 4px;
 }
 
-.beat-editor .timing-stepper button:first-child { border-radius: 6px 0 0 6px; }
+.beat-editor .timing-stepper button:first-child { border-radius: 4px 0 0 6px; }
 .beat-editor .timing-stepper button:last-child { border-radius: 0 6px 6px 0; }
 .beat-editor .timing-value {
   display: flex;
@@ -179,7 +179,7 @@
   .video-dock + .panel-body .timing-value span { display:none; }
   .video-dock + .panel-body .timing-value input { text-align:center; width:100%; font-size:14px; }
   .video-dock + .panel-body .timing-commit { padding-top:8px; margin-top:0; }
-  .video-dock + .panel-body .timing-label span { font-size:10px; }
+  .video-dock + .panel-body .timing-label span { font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -61,7 +61,7 @@ describe('External YouTube timing', () => {
   it('retains the observed duration if the London Thumakda video blocks the player before metadata', () => {
     const choice = {id:'udra3Mfw2oo', title:'London Thumakda', bpm:140, offset:0};
     const markup = renderToStaticMarkup(createElement(SongPicker, {
-      open:true, onClose:vi.fn(), onVideo:vi.fn(), onExternal:vi.fn(), onFile:vi.fn(),
+      open:true, onClose:vi.fn(), onVideo:vi.fn(), onCopy:vi.fn(), onExternal:vi.fn(), onFile:vi.fn(),
       failedVideo:{choice,message:'Embedding disabled'},
     }));
     expect(markup).toContain('value="3:34"');
@@ -87,7 +87,7 @@ describe('External YouTube timing', () => {
   it('reopens on the failed link, with timing, retry and local playback available', () => {
     const choice = { id: 'Az0_9-fGhIk', title: 'My song', bpm: 127.5, offset: 0.245 };
     const markup = renderToStaticMarkup(createElement(SongPicker, {
-      open: true, onClose: vi.fn(), onVideo: vi.fn(), onExternal: vi.fn(), onFile: vi.fn(),
+      open: true, onClose: vi.fn(), onVideo: vi.fn(), onCopy: vi.fn(), onExternal: vi.fn(), onFile: vi.fn(),
       failedVideo: { choice, message: 'Embedding disabled', duration: 205.25 },
     }));
     const videoPanel = markup.split('role="tabpanel"')[2];

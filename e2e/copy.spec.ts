@@ -1,0 +1,92 @@
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+// Copying a dance: Chrome really shares and crops the tab, and the real engine listens and builds the dance.
+// Only YouTube and the body tracker are replaced, by a clicking 12 second "video" and a moving set of joints.
+const local = process.env.PYODIDE_DIR;
+test.use({ launchOptions: { ignoreDefaultArgs: ['--mute-audio'], args: ['--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', '--auto-accept-this-tab-capture'] } });
+
+const player = `
+  window.YT = { Player: class {
+    constructor(frame, { events }) {
+      this.events = events; this.time = 0; this.state = 5;
+      this.canvas = document.createElement('canvas');
+      Object.assign(this.canvas.style, { width: '100%', height: '100%' });
+      frame.replaceWith(this.canvas);
+      this.audio = new AudioContext();
+      const pen = this.canvas.getContext('2d');
+      const draw = () => { pen.fillStyle = 'hsl(' + performance.now() / 9 % 360 + ' 60% 50%)'; pen.fillRect(0, 0, 400, 400); requestAnimationFrame(draw); };
+      draw();
+      setTimeout(() => events.onReady({ target: this }));
+    }
+    getCurrentTime() { return this.state === 1 ? Math.min(12, this.time + (performance.now() - this.since) / 1000) : this.time; }
+    getDuration() { return 12; }
+    getPlayerState() { if (this.state === 1 && this.getCurrentTime() >= 12) { this.time = 12; this.state = 0; } return this.state; }
+    getVideoData() { return { title: 'Test video' }; }
+    getPlaybackRate() { return 1; } setPlaybackRate() {} getAvailablePlaybackRates() { return [1]; }
+    seekTo(t) { this.time = t; this.since = performance.now(); }
+    pauseVideo() { this.time = this.getCurrentTime(); this.state = 2; this.events.onStateChange({ data: 2 }); }
+    playVideo() {
+      this.state = 1; this.since = performance.now(); this.events.onStateChange({ data: 1 });
+      window.plays = (window.plays || 0) + 1;
+      for (let i = 0; i < 24; i++) {
+        const at = this.audio.currentTime + i / 2, tone = this.audio.createOscillator(), level = this.audio.createGain();
+        tone.frequency.value = i % 4 ? 180 : 90;
+        level.gain.setValueAtTime(.8, at); level.gain.exponentialRampToValueAtTime(.001, at + .12);
+        tone.connect(level).connect(this.audio.destination); tone.start(at); tone.stop(at + .13);
+      }
+    }
+    destroy() { this.canvas.remove(); }
+  } };
+  window.onYouTubeIframeAPIReady();
+`;
+const tracker = `
+  const pose = [[0,-.6],[.03,-.63],[.03,-.63],[.03,-.63],[-.03,-.63],[-.03,-.63],[-.03,-.63],[.07,-.62],[-.07,-.62],[.03,-.58],[-.03,-.58],
+    [.17,-.45],[-.17,-.45],[.4,-.45],[-.4,-.45],[.6,-.6],[-.6,-.6],[.6,-.6],[-.6,-.6],[.6,-.6],[-.6,-.6],[.6,-.6],[-.6,-.6],
+    [.1,0],[-.1,0],[.13,.42],[-.13,.42],[.15,.82],[-.15,.82],[.15,.86],[-.15,.86],[.16,.88],[-.16,.88]];
+  export const loadPoseModel = async () => ({ close() {}, detectForVideo(video) {
+    if (video.videoWidth < 200) throw new Error('The picture was not cropped to the player');
+    const swing = Math.sin(performance.now() / 160) * .15;
+    const world = pose.map(([x, y], i) => ({ x, y: i > 12 && i < 23 ? y + swing * Math.sign(x) : y, z: i === 0 || i > 30 ? -.12 : 0, visibility: 1 }));
+    return { worldLandmarks: [world], landmarks: [world.map(p => ({ ...p, x: .5 + p.x / 2, y: .45 + p.y / 2 }))] };
+  } });
+`;
+
+test('a link becomes the dance from its video, and opens at once the next time', async ({ page, context }) => {
+  test.setTimeout(240_000);
+  if (local) await context.route('https://cdn.jsdelivr.net/pyodide/**', route => {
+    const name = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const type = /js$/.test(name) ? 'text/javascript' : name.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream';
+    return route.fulfill({ body: readFileSync(`${local}/${name}`), contentType: type, headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
+  await context.route('https://www.youtube.com/**', route => route.request().url().includes('iframe_api')
+    ? route.fulfill({ contentType: 'text/javascript', body: player }) : route.fulfill({ contentType: 'text/html', body: '' }));
+  await page.route('**/src/engine/poseModel.ts*', route => route.fulfill({ contentType: 'text/javascript', body: tracker }));
+  await page.goto('/');
+  const copy = async () => {
+    await page.getByRole('button', { name: 'Add song' }).click();
+    await page.getByLabel('Video link').fill('https://youtu.be/abcdefghijk');
+    await page.getByRole('button', { name: 'Copy this dance' }).click();
+  };
+  await copy();
+  // Whichever comes first: the dance, or the reason there is none.
+  await expect(page.locator('.studio-error').or(page.getByText('Steps from the video'))).toBeVisible({ timeout: 180_000 });
+  await expect(page.locator('.studio-error')).toHaveCount(0);
+  await expect(page.locator('.song strong')).toHaveText('Test video');
+  await expect(page.locator('.studio-notice')).toContainText(/Tracked [1-9]/);
+  await expect(page.getByText('Steps from the video')).toBeVisible();
+  const bpm = parseFloat(await page.locator('.song-tempo').innerText());
+  expect(Math.abs(bpm - 120)).toBeLessThan(3);
+  await page.screenshot({ path: 'test-results/copied.png' });
+
+  // Making up new steps is a separate choice, and the video's steps stay one press away.
+  await page.getByText('Show new steps for this song').click();
+  await page.getByRole('button', { name: 'New steps', exact: true }).click();
+  await page.getByRole('button', { name: 'Back to the video’s steps' }).click({ timeout: 90_000 });
+  await expect(page.getByText('Steps from the video')).toBeVisible();
+
+  await page.reload();
+  await copy();
+  await expect(page.getByText('Steps from the video')).toBeVisible({ timeout: 60_000 });
+  expect(await page.evaluate(() => (window as unknown as { plays?: number }).plays)).toBeUndefined();
+});

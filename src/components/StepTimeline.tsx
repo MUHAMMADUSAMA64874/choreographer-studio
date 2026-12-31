@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState } from 'react';
-import { Repeat, Shuffle } from 'lucide-react';
+import { Repeat } from 'lucide-react';
 import type { ChoreoStep, ChoreoV1 } from '../types/choreo';
 import { computeWorldJoints, type JointName } from '../engine/joints';
 import { MODES, modeBlocked, type MotionMode, type MotionOptions } from '../engine/motionMode';
@@ -73,7 +73,9 @@ export function StepTimeline({choreo, activeStep, loopStepId, onSelectStep, canR
   }, [activeStep]); // not on focus: scrolling between press and release would lose the click
 
   return <>
-    {canRegenerate && <div className="step-foot">
+    {canRegenerate && <details className="new-steps" key={choreo.meta.style} open={choreo.meta.style !== 'From video'}>
+      <summary>Show new steps for this song</summary>
+      <div className="step-foot">
       <label className="step-mode"><span>Movement</span>
         <select value={availableMode} aria-describedby="movement-help" onChange={e => onMode(e.currentTarget.value as MotionMode)}>
           {MODES.map(item => {
@@ -82,12 +84,12 @@ export function StepTimeline({choreo, activeStep, loopStepId, onSelectStep, canR
           })}
         </select>
       </label>
-      <button type="button" onClick={onRegenerate}><Shuffle size={16} /> New steps</button>
+      <button type="button" onClick={onRegenerate}>New steps</button>
       <small id="movement-help">{MODES.find(item => item.id === availableMode)?.hint}
         <span className="sr-only"> Changing movement generates a routine immediately.</span>
         {availableMode === 'cloud' && <button type="button" className="ai-settings" onClick={onAiKey}>AI and model</button>}
       </small>
-    </div>}
+    </div></details>}
     <span id="step-keys" className="sr-only">Use up and down arrows, Home or End to browse. Press Enter to play a step.</span>
     <div ref={list} className="step-list" role="group" aria-label="Routine steps" aria-describedby="step-keys"
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null); }}>

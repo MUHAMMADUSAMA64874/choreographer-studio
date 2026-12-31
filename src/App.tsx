@@ -1,5 +1,5 @@
 import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Upload, Camera, AudioLines, PanelRightClose, PanelRightOpen, FlipHorizontal2, Bone, X, ListMusic, FileInput, Clapperboard, Square, Activity, Palette } from 'lucide-react';
+import { Upload, Camera, PanelRightClose, PanelRightOpen, FlipHorizontal2, Bone, X, FileInput, Clapperboard, Square, Activity, Palette } from 'lucide-react';
 import type {
   AccuracyReport,
   AudioAnalysis,
@@ -154,7 +154,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
   const [video, setVideo] = useState<VideoSource | null>(null);
   const [opening, setOpening] = useState<VideoSource | null>(null);
   const [clock, setClock] = useState<YouTubeClock | null>(null);
-  const openRequest = useRef<{ signal:AbortSignal; file?:File } | null>(null);
+  const openRequest = useRef<{ signal:AbortSignal; file?:File; stream?:MediaStream } | null>(null);
   const displayed = opening ?? video;
   const loop = choreo.steps.find(s => s.id === loopStepId);
   const { audioRef, currentTimeRef, currentTime, isPlaying, speed, setSpeed, play, pause, seek: handleSeek,
@@ -165,7 +165,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
   const pending = useRef<AbortController | null>(null);
   const startOnLoad = useRef(false);
   const resumeAudioAt = useRef<number | null>(null);
-  const { begin, install, loadSong, openVideo, openExternal, videoFailure, videoReady, regenerate, learnFromVideo, handleImportChoreoFile } =
+  const { begin, install, loadSong, copyVideo, openVideo, openExternal, videoFailure, videoReady, regenerate, learnFromVideo, handleImportChoreoFile } =
     useSongLoading({
       choreo, analysis, audioUrl, busy, video, opening, displayed, mode, options, verifiedBpm, verifiedOffset, isPlaying,
       pending, openRequest, startOnLoad, resumeAudioAt, samplesRef, currentTimeRef,
@@ -198,9 +198,9 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
   const wait = replyNext ? 5 - Math.max(1, beat.count) : upcoming ? grid.beats.filter(t => t > currentTime + .01 && t < upcoming.startSec - .01).length + 1 : 0;
   const title = formatTitle(choreo.meta.title);
   const separate = !video && !audioUrl && analysis?.timingSource === 'manual';
-  const source = choreo === initialChoreo ? 'Demo' : isFromVideo(choreo) ? 'Your video' : choreo.meta.planner === 'video-remix' ? 'Video remix' :
+  const source = choreo === initialChoreo ? 'Demo' : isFromVideo(choreo) ? 'From the video' : choreo.meta.planner === 'video-remix' ? 'Video remix' :
     choreo.meta.planner === 'cloud-ai' ? 'My AI' :
-    isNeural(choreo) ? 'AI dance' : separate ? 'Manual · silent' : !audioUrl && !video ? 'Motion only' :
+    isNeural(choreo) ? 'AI dance' : separate ? 'Manual, silent' : !audioUrl && !video ? 'Motion only' :
     video && analysis?.timingSource === 'manual' ? 'Manual' : 'Studio';
 
   useEffect(() => () => {
@@ -331,13 +331,9 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
       <audio ref={audioRef} src={audioUrl ?? undefined} preload="auto" />
       <header className="masthead">
         <h1 className="brand" aria-label="Choreographer Studio">
-          <span aria-hidden="true"><svg width="25" height="25" viewBox="0 0 28 28" fill="none">
-            <circle cx="16" cy="6" r="3" fill="currentColor" />
-            <path d="M3 8l10 4 11-8M13 12l-3 6-6 5M10 18l8-1 5 7" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-          </svg></span>Choreographer <em>Studio</em>
+          <img src="/icon.svg" alt="" />Choreographer Studio
         </h1>
         <div className="song" title={choreo.meta.title}>
-          <AudioLines aria-hidden="true" size={19} />
           <strong>{title}</strong>
           <span className="song-tempo">{formatBpm(choreo.audio.bpm)} BPM</span>
         </div>
@@ -408,7 +404,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
               <Suspense fallback={<div className="stage-loading" role="status">Preparing the 3D stage…</div>}>
                 <Stage3D choreo={choreo} currentTimeRef={currentTimeRef} mirror={mirror} showSkeleton={showSkeleton}
                   cameraPreset={cameraPreset} audioRef={audioRef} liveScore={liveScore} isPracticing={isPracticing}
-                  skin={skin} showSync={showSync} />
+                  skin={skin} showSync={showSync} paused={!!tracking} />
               </Suspense>
             </ErrorBoundary>
             {/* This credit is the attribution required by the licence. Keep it visible. */}
@@ -477,7 +473,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
             </div>
           </> : <>
             {choreo === initialChoreo && !busy && <div className="song-reading demo-reading">
-              <div className="reading-copy"><strong>Practice routine</strong><small>Use Add song to create steps for your music.</small></div>
+              <div className="reading-copy"><strong>Practice routine</strong><small>Add a song to copy the dance from its video.</small></div>
             </div>}
             {analysis && <div className="song-reading" role="group" aria-label="Music analysis">
               <div className="reading-copy">
@@ -485,7 +481,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
                   <strong>Timing only</strong>
                   <small>{video ? 'Use the same edit to detect mood and beats.' : 'Switch to local audio to detect mood and beats.'}</small>
                 </> : isFromVideo(choreo) ? <>
-                  <strong>Steps from your video</strong>
+                  <strong>Steps from the video</strong>
                   <small>{activeStep?.id.startsWith('video-') ? 'This step is copied from the dancer.' : 'The dancer was hidden here. Studio made this step.'}</small>
                 </> : (isAdaptive(choreo) || isNeural(choreo)) && activeStep?.mood ? <>
                   <strong>{formatGenre(choreo.meta.genre || 'Mixed')}<span className="mood">{activeStep.mood}</span></strong>
@@ -515,19 +511,19 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
                   setVerifiedBpm(savedMix.audio.bpm);
                   setVerifiedOffset(savedMix.audio.beatOffsetSec);
                   install(savedMix, audioUrl, false);
-                }}>Saved</button>}
+                }}>{isFromVideo(savedMix) ? 'Back to the video’s steps' : 'Saved'}</button>}
             </div>}
             {separate && analysis?.youtubeId && <div className="practice-source">
-              <a href={'https://www.youtube.com/watch?v=' + analysis.youtubeId} target="_blank" rel="noreferrer">Open YouTube ↗</a>
+              <a href={'https://www.youtube.com/watch?v=' + analysis.youtubeId} target="_blank" rel="noreferrer">Open YouTube</a>
               <span>Start both tabs manually. Studio is silent.</span>
             </div>}
             <div className="panel-modes" role="group" aria-label="Dance tools">
               <button type="button" aria-pressed={!editing} onClick={() => setShowVerifier(false)}>
-                <ListMusic /> Steps <span>{choreo.steps.length}</span>
+                Steps <span>{choreo.steps.length}</span>
               </button>
               <button type="button" disabled={!analysis} title={analysis ? 'Preview and edit beat timing' : 'Upload a song to edit beats'}
                 aria-pressed={editing} onClick={openBeatCheck}>
-                <AudioLines /> Beat check
+                Beat check
               </button>
             </div>
             {editing && analysis ? (
@@ -574,7 +570,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
         onForgotten={() => { setOptions(found => ({ ...found, ai: false })); if (mode === 'cloud') { setMode('adaptive'); persist('choreo-motion', 'adaptive'); } }} />}
       <SongPicker open={pickerOpen} onClose={() => {setPickerOpen(false); setFailedVideo(null);}}
         failedVideo={failedVideo} onExternal={openExternal}
-        onFile={file => {setPickerOpen(false); setFailedVideo(null); void loadSong(file);}} onVideo={openVideo}
+        onFile={file => {setPickerOpen(false); setFailedVideo(null); void loadSong(file);}} onVideo={openVideo} onCopy={copyVideo}
         onLearn={file => void learnFromVideo(file)} />
       <AccuracyReportDialog
         open={reportOpen}
@@ -592,7 +588,11 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
         busy={busy}
         error={statusError}
         onImportChoreoFile={(f) => void handleImportChoreoFile(f)}
-        onLoadSong={songId => { setSettingsOpen(false); void loadSong(undefined, undefined, songId); }}
+        onLoadSong={(songId, youtubeId) => {
+          setSettingsOpen(false);
+          if (youtubeId) openVideo({ id: youtubeId, title: '', bpm: 120, offset: 0 });
+          else void loadSong(undefined, undefined, songId);
+        }}
         onClose={() => {
           setSettingsOpen(false);
           if (busy) { pending.current?.abort(); setBusy(''); }

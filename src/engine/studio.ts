@@ -104,7 +104,22 @@ export async function analyze(file: File, signal?: AbortSignal, videoSeconds?: n
   return analysis;
 }
 
+const copied = (videoId: string) => 'yt_' + videoId;
+
+/** A song Studio has already copied the dance of. */
+export const copiedSong = async (videoId: string) => (await read<Saved>('songs', copied(videoId)))?.analysis;
+
+/** The beat and mood of a song heard once through the YouTube player. The sound itself is not kept. */
+export async function heardSong(videoId: string, title: string, sound: Float32Array, signal?: AbortSignal): Promise<AudioAnalysis> {
+  const analysis: Song = { songId: copied(videoId), youtubeId: videoId, audioSha256: await digest(new TextEncoder().encode('heard:' + videoId)),
+    filename: 'YouTube-' + videoId, title, ...JSON.parse(await run<string>('analyze', [sound], signal)) };
+  await write('songs', analysis.songId, { analysis, updatedAt: Date.now() } satisfies Saved);
+  return analysis;
+}
+
 export async function youtubeSong(choice: { id: string; title?: string; bpm: number; offset: number }, seconds: number): Promise<AudioAnalysis> {
+  const known = await copiedSong(choice.id);
+  if (known) return known;
   if (choice.offset >= seconds) throw new Error('The beat offset must be earlier than the end of the video.');
   const audioSha256 = await digest(new TextEncoder().encode(`youtube:${choice.id}:${seconds.toFixed(3)}`));
   const grid = JSON.parse(await run<string>('manual_grid', [seconds, choice.bpm, choice.offset]));
@@ -117,8 +132,9 @@ export async function youtubeSong(choice: { id: string; title?: string; bpm: num
 const recordings = async () => (await readAll<Saved>('songs')).filter(s => s.audio).sort((a, b) => b.updatedAt - a.updatedAt);
 
 export async function listSongs() {
-  return Promise.all((await recordings()).map(async ({ analysis, audio }) => ({
-    songId: analysis.songId, title: analysis.title, bpm: analysis.bpm, sizeBytes: audio!.size, hasDance: !!await read('dances', analysis.audioSha256),
+  const songs = (await readAll<Saved>('songs')).filter(s => s.audio || s.analysis.timingSource !== 'manual').sort((a, b) => b.updatedAt - a.updatedAt);
+  return Promise.all(songs.map(async ({ analysis, audio }) => ({
+    songId: analysis.songId, youtubeId: analysis.youtubeId, title: analysis.title, bpm: analysis.bpm, sizeBytes: audio?.size, hasDance: !!await read('dances', analysis.audioSha256),
   })));
 }
 
@@ -150,6 +166,17 @@ export async function motionOptions() {
   return { learnedSteps: (await learnedSteps()).length / STEP_SIZE, ai: !!savedAccount() };
 }
 export const forgetSteps = () => clear('steps');
+
+/** Steps from the visitor's own video files, for training the shared model. Steps copied from YouTube belong to their choreographer. */
+export async function stepsToShare() {
+  const own = (await readAll<Saved>('songs')).filter(s => !s.analysis.youtubeId);
+  const steps = [];
+  for (const { analysis } of own) {
+    const found = await read<Float32Array>('steps', analysis.audioSha256);
+    if (found?.length) steps.push({ bpm: analysis.bpm, keys: Array.from(found, v => round(v, 1e4)) });
+  }
+  return steps;
+}
 
 export async function makeDance(request: DanceRequest, signal?: AbortSignal): Promise<ChoreoV1> {
   const { analysis } = await song(request.songId);

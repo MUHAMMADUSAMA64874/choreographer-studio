@@ -1,6 +1,6 @@
 # Choreographer Studio
 
-Give it a song and it teaches you a dance. A 3D robot performs steps matched to the beat and mood of your music, and your camera can check how well you follow.
+Give it a song's video and a 3D robot learns the dance from it. Watch the robot, or turn on your camera and learn the steps yourself.
 
 **Try it now: https://choreographer-studio.pages.dev**
 
@@ -10,13 +10,12 @@ Give it a song and it teaches you a dance. A 3D robot performs steps matched to 
 
 ## What it does
 
+- **Copies the dance from a video.** Paste a YouTube link and share the tab, or open a video file. The video plays once while Studio follows the dancer. It works best with one dancer in full view. Where the camera cuts away, Studio fills in its own steps.
 - **Finds the beat, sections and mood** of any MP3, WAV, M4A, OGG or FLAC file.
-- **Writes a full routine** in 8-counts, with names, cues and difficulty for every step. *New steps* gives you another one.
+- **Shows new steps for any song.** It writes a full routine in 8-counts, with names, cues and difficulty for every step.
 - **Seven kinds of movement**: music driven, AI dance, three styles of AI dance, a remix of steps from your own videos, and steps chosen by your own AI.
-- **Learns from dance videos** you have permission to use. It follows one dancer and copies the movement to the robot.
 - **Teaches at your speed**: loop a step, slow it down, mirror it, look from any side.
 - **Camera coach** scores your arms, legs and timing.
-- **YouTube practice** with a beat grid you tap or type.
 - **Export** the stage as a video, or save the dance as a file.
 
 ## Use your own AI (optional)
@@ -31,6 +30,10 @@ Open **Movement → My own AI**. The AI only chooses which steps go where. It re
 | Any OpenAI-compatible server | Its address, such as `http://localhost:8080/v1` |
 
 Your browser may ask whether the site can reach apps on your device. Choose **Allow** for a local model. Command-line coding assistants are not model servers, so connect the model behind them instead.
+
+## What happens to a video
+
+Copying from a link needs Chrome or Edge on a computer. YouTube's own player plays the video, and the browser asks you before it shares the tab. Studio reads the picture and sound once, in memory, and keeps joint positions and beat times. It saves no picture or sound from YouTube. Check that you may use the video this way: the steps still belong to their choreographer, and YouTube's terms apply.
 
 ## Run it on your computer
 

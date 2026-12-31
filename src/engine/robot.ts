@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { JOINT_NAMES, JOINT_PARENTS, REST_OFFSETS, TOE_TIP, type JointName } from './joints';
 
-export type Skin = { body: string; joints: string; glow: string };
+export type Skin = { body: string; joints: string; trim: string; glow: string };
 export type Robot = {
   root: THREE.Group;
   bones: Record<JointName, THREE.Object3D>;
@@ -13,9 +14,12 @@ export type Robot = {
 
 /** Studio's own dancer, built from simple shapes in the T-pose of REST_OFFSETS. */
 export function buildRobot(skin: Skin): Robot {
-  const shell = new THREE.MeshPhysicalMaterial({ color: skin.body, roughness: .3, metalness: .12, clearcoat: .7, clearcoatRoughness: .25 });
-  const dark = new THREE.MeshStandardMaterial({ color: skin.joints, roughness: .42, metalness: .65 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: '#05080b', roughness: .08, metalness: .3, clearcoat: 1 });
+  const shell = new THREE.MeshStandardMaterial({ color: skin.body, roughness: .3, metalness: .08 });
+  const trim = new THREE.MeshStandardMaterial({ color: skin.trim, roughness: .32, metalness: .1 });
+  const dark = new THREE.MeshStandardMaterial({ color: skin.joints, roughness: .55, metalness: .35 });
+  const steel = new THREE.MeshStandardMaterial({ color: '#8d929a', roughness: .28, metalness: .95 });
+  const brass = new THREE.MeshStandardMaterial({ color: '#d9a033', roughness: .25, metalness: .9 });
+  const glass = new THREE.MeshStandardMaterial({ color: '#05080b', roughness: .06, metalness: .5 });
   const glow = new THREE.MeshStandardMaterial({ color: skin.glow, emissive: skin.glow, emissiveIntensity: .6, roughness: .4 });
 
   const bones = Object.fromEntries(JOINT_NAMES.map(name => [name, new THREE.Bone()])) as unknown as Robot['bones'];
@@ -33,69 +37,186 @@ export function buildRobot(skin: Skin): Robot {
     bones[joint].add(mesh);
     return mesh;
   }
-  const ball = (r: number) => new THREE.SphereGeometry(r, 28, 20);
-  const box = (x: number, y: number, z: number, r: number) => new RoundedBoxGeometry(x, y, z, 5, r);
+  const ball = (r: number) => new THREE.SphereGeometry(r, r > .06 ? 26 : 14, r > .06 ? 18 : 10);
+  const box = (x: number, y: number, z: number, r: number) => new RoundedBoxGeometry(x, y, z, 2, r);
   /** A turned shape from [distance along the bone, radius] pairs, drawn downwards from the joint. */
   const turned = (profile: [number, number][]) => {
     const curve = new THREE.SplineCurve(profile.map(([along, r]) => new THREE.Vector2(r, -along)));
-    return new THREE.LatheGeometry([new THREE.Vector2(0, -profile[0][0]), ...curve.getPoints(22), new THREE.Vector2(0, -profile.at(-1)![0])].reverse(), 32);
+    return new THREE.LatheGeometry([new THREE.Vector2(0, -profile[0][0]), ...curve.getPoints(profile.length > 3 ? 13 : 5), new THREE.Vector2(0, -profile.at(-1)![0])].reverse(), 26);
   };
 
-  // Torso
-  put('hips', box(.25, .125, .175, .055), shell, 0, -.02, 0);
-  put('hips', box(.13, .10, .165, .045), dark, 0, -.075, 0);
-  put('hips', turned([[0, .088], [.05, .080], [.10, .084]]), dark, 0, .125, 0).scale.z = .8;
-  put('spine', turned([[0, .100], [.05, .104], [.10, .092]]), shell, 0, .075, 0).scale.z = .78;
-  put('chest', turned([[0, .102], [.05, .088], [.10, .094]]), dark, 0, .05, 0).scale.z = .8;
-  const ribs = put('upperChest', turned([[0, .06], [.025, .135], [.085, .168], [.16, .150], [.225, .098], [.24, .07]]), shell, 0, .15, .004);
-  ribs.scale.z = .66;
-  put('upperChest', new THREE.TorusGeometry(.03, .0065, 12, 40), glow, 0, .065, .110).rotation.x = -.10;
-  put('upperChest', new THREE.CircleGeometry(.024, 32), glass, 0, .065, .1105).rotation.x = -.10;
+  const ring = (r: number, tube: number) => new THREE.TorusGeometry(r, tube, 6, 28);
+  const rod = (r: number, length: number) => new THREE.CylinderGeometry(r, r, length, 10);
+  /** A flat screw head facing the audience. */
+  const screw = (joint: JointName, x: number, y: number, z: number) => {
+    put(joint, new THREE.CylinderGeometry(.0055, .0055, .004, 6), steel, x, y, z).rotation.x = Math.PI / 2;
+  };
 
-  // Head
-  put('neck', new THREE.CylinderGeometry(.036, .046, .12, 24), dark, 0, .025, 0);
-  put('head', ball(.108), shell, 0, .085, 0).scale.set(.90, 1.14, 1);
-  const visor = put('head', new THREE.SphereGeometry(.1095, 40, 24, Math.PI * .16, Math.PI * .68, Math.PI * .33, Math.PI * .29), glass, 0, .085, .0015);
-  visor.scale.set(.90, 1.14, 1);
+  // Pelvis: a cradle with side plates and a belt.
+  put('hips', box(.235, .105, .165, .05), shell, 0, -.015, 0);
+  put('hips', box(.125, .11, .150, .045), dark, 0, -.075, 0);
+  put('hips', box(.090, .055, .012, .005), trim, 0, -.012, .082);
+  put('hips', turned([[0, .100], [.014, .106], [.030, .100]]), trim, 0, .058, 0).scale.z = .78;
   for (const side of [1, -1]) {
-    put('head', new THREE.CapsuleGeometry(.0085, .017, 6, 14), glow, side * .036, .094, .1035).rotation.set(-.08, side * .36, 0);
-    const ear = put('head', new THREE.CylinderGeometry(.027, .031, .018, 28), dark, side * .100, .085, 0);
-    ear.rotation.z = Math.PI / 2;
-    put('head', new THREE.TorusGeometry(.017, .004, 10, 28), glow, side * .1105, .085, 0).rotation.y = Math.PI / 2;
+    put('hips', new THREE.CylinderGeometry(.043, .049, .016, 32), steel, side * .121, -.03, 0).rotation.z = Math.PI / 2;
+    put('hips', new THREE.CylinderGeometry(.027, .027, .022, 6), trim, side * .121, -.03, 0).rotation.z = Math.PI / 2;
+    screw('hips', side * .036, -.012, .089);
+  }
+
+  // Waist: stacked discs on a steel spine, so bends and twists show.
+  put('hips', rod(.022, .12), steel, 0, .11, -.055);
+  [[.074, .080], [.098, .076], [.122, .079]].forEach(([y, radius]) => { put('hips', turned([[0, radius - .008], [.009, radius], [.018, radius - .008]]), dark, 0, y + .009, 0).scale.z = .78; });
+  put('spine', turned([[0, .088], [.030, .099], [.070, .100], [.100, .086]]), shell, 0, .072, .002).scale.z = .77;
+  put('chest', rod(.024, .16), steel, 0, -.01, 0);
+  [-.058, -.036, -.014, .008, .030, .052].forEach((y, i) => { const radius = .079 + .002 * Math.abs(i - 2); put('chest', turned([[0, radius - .008], [.009, radius], [.018, radius - .008]]), dark, 0, y, 0).scale.z = .8; });
+
+  // Chest: a hard shell split by a dark centre line, a collar, and the beat light in the middle.
+  put('upperChest', turned([[0, .06], [.028, .128], [.085, .164], [.150, .150], [.198, .118], [.206, .100]]), shell, 0, .150, .002).scale.z = .66;
+  put('upperChest', turned([[0, .110], [.020, .104], [.045, .080]]), dark, 0, -.045, 0).scale.z = .7;
+  for (const side of [1, -1]) {
+    const rib = put('upperChest', box(.052, .011, .026, .004), trim, side * .074, -.022, .076);
+    rib.rotation.set(0, side * .62, side * .16);
+    const vent = put('upperChest', box(.040, .008, .024, .003), steel, side * .066, -.040, .068);
+    vent.rotation.set(0, side * .62, side * .16);
+    put('upperChest', rod(.012, .11), steel, side * .065, .142, .004).rotation.z = Math.PI / 2 - side * .22;
+  }
+  put('upperChest', box(.030, .150, .030, .008), dark, 0, .045, .095);
+  put('upperChest', new THREE.CylinderGeometry(.031, .034, .014, 40), steel, 0, .070, .108).rotation.x = Math.PI / 2;
+  put('upperChest', ring(.021, .0055), glow, 0, .070, .116);
+  put('upperChest', new THREE.CircleGeometry(.017, 32), glass, 0, .070, .1165);
+  put('upperChest', turned([[0, .050], [.012, .062], [.030, .074]]), trim, 0, .158, 0).scale.z = .85;
+
+  // Head: helmet with a crest, jaw, cheek seams and ear cups.
+  put('neck', new THREE.CylinderGeometry(.038, .050, .12, 28), dark, 0, .025, 0);
+  for (const y of [-.005, .015, .035, .055]) put('neck', ring(.046 - .10 * (y + .005), .0045), steel, 0, y, 0).rotation.x = Math.PI / 2;
+  put('head', ball(.105), shell, 0, .090, -.003).scale.set(.88, 1.12, 1);
+  const visor = put('head', new THREE.SphereGeometry(.1075, 48, 24, Math.PI * .15, Math.PI * .70, Math.PI * .335, Math.PI * .27), glass, 0, .090, .0005);
+  visor.scale.set(.89, 1.12, 1);
+  const brow = put('head', new THREE.TorusGeometry(.0965, .0048, 10, 40, Math.PI * .74), trim, 0, .148, .002);
+  brow.rotation.set(Math.PI / 2, 0, Math.PI * .13);
+  brow.scale.set(.86, 1, 1);
+  put('head', box(.078, .036, .060, .015), shell, 0, .006, .046);
+  put('head', box(.040, .007, .010, .003), dark, 0, .008, .076);
+  const crest = put('head', new THREE.TorusGeometry(.107, .009, 10, 40, Math.PI * .5).rotateZ(Math.PI * .36), trim, 0, .094, -.004);
+  crest.rotation.y = -Math.PI / 2;
+  crest.scale.y = 1.08;
+  for (const side of [1, -1]) {
+    put('head', new THREE.CapsuleGeometry(.0078, .020, 6, 14), glow, side * .035, .098, .1020).rotation.set(-.06, side * .36, 0);
+    put('head', new THREE.CylinderGeometry(.030, .034, .016, 32), dark, side * .092, .088, 0).rotation.z = Math.PI / 2;
+    put('head', new THREE.CylinderGeometry(.021, .024, .014, 32), steel, side * .102, .088, 0).rotation.z = Math.PI / 2;
+    put('head', ring(.015, .0036), glow, side * .1095, .088, 0).rotation.y = Math.PI / 2;
   }
 
   for (const [side, sign] of [['left', 1], ['right', -1]] as const) {
     const j = (part: string) => (side + part) as JointName;
     /** Arms point along X, so a shape drawn downwards is turned outwards. */
-    const limb = (joint: JointName, profile: [number, number][]) => { put(joint, turned(profile), shell).rotation.z = sign * Math.PI / 2; };
+    const along = (joint: JointName, shape: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0) => {
+      const mesh = put(joint, shape, material, sign * x, y, z);
+      mesh.rotation.z = sign * Math.PI / 2;
+      return mesh;
+    };
 
-    put(j('UpperArm'), ball(.060), dark);
-    put(j('UpperArm'), new THREE.SphereGeometry(.069, 30, 14, 0, Math.PI * 2, 0, Math.PI * .5), shell, 0, .004, 0).rotation.z = -sign * .5;
-    limb(j('UpperArm'), [[.055, .034], [.08, .047], [.14, .049], [.21, .041], [.235, .030]]);
-    put(j('LowerArm'), ball(.038), dark);
-    const elbow = put(j('LowerArm'), new THREE.TorusGeometry(.0385, .0045, 10, 32), glow);
-    elbow.rotation.x = Math.PI / 2;
-    limb(j('LowerArm'), [[.028, .030], [.06, .044], [.11, .045], [.18, .034], [.222, .027]]);
-    put(j('Hand'), ball(.026), dark);
-    put(j('Hand'), box(.080, .030, .074, .0145), shell, sign * .052, 0, .002);
+    // Shoulder and upper arm
+    put(j('UpperArm'), ball(.052), dark);
+    const cap = put(j('UpperArm'), new THREE.SphereGeometry(.068, 36, 16, 0, Math.PI * 2, 0, Math.PI * .47), shell, sign * .004, .004, 0);
+    cap.rotation.z = -sign * .62;
+    const hem = put(j('UpperArm'), ring(.0665, .0048), trim, sign * .008, .010, 0);
+    hem.rotation.set(Math.PI / 2, sign * .62, 0);
+    along(j('UpperArm'), rod(.021, .23), steel, .125);
+    along(j('UpperArm'), turned([[.060, .034], [.078, .043], [.130, .046], [.185, .039], [.200, .031]]), shell);
+    along(j('UpperArm'), turned([[.098, .044], [.106, .0475], [.118, .0475], [.126, .045]]), trim);
+    along(j('UpperArm'), ring(.030, .0045), dark, .212).rotation.set(0, Math.PI / 2, 0);
+
+    // Elbow hinge and forearm with a piston
+    put(j('LowerArm'), new THREE.CylinderGeometry(.030, .030, .062, 28), dark);
+    for (const y of [.032, -.032]) put(j('LowerArm'), new THREE.CylinderGeometry(.022, .022, .006, 6), steel, 0, y, 0);
+    put(j('LowerArm'), ring(.0305, .004), glow).rotation.x = Math.PI / 2;
+    along(j('LowerArm'), rod(.019, .22), steel, .115);
+    along(j('LowerArm'), turned([[.036, .029], [.060, .042], [.105, .043], [.165, .034], [.196, .029]]), shell);
+    along(j('LowerArm'), rod(.0055, .125), steel, .105, -.040, 0);
+    along(j('LowerArm'), rod(.009, .060), dark, .090, -.040, 0);
+    put(j('LowerArm'), box(.074, .010, .034, .004), trim, sign * .108, .041, 0).rotation.z = -sign * .06;
+    along(j('LowerArm'), turned([[.200, .030], [.208, .034], [.220, .034], [.228, .029]]), trim);
+
+    // Hand: palm, back plate and two-part fingers
+    put(j('Hand'), ball(.022), steel);
+    put(j('Hand'), box(.074, .024, .068, .010), dark, sign * .050, -.002, .002);
+    put(j('Hand'), box(.060, .012, .062, .005), shell, sign * .048, .013, .002);
     [-.026, -.009, .009, .026].forEach((z, i) => {
-      const finger = put(j('Hand'), new THREE.CapsuleGeometry(.0085, [.036, .046, .043, .031][i], 6, 12), dark, sign * [.112, .118, .116, .108][i], -.005, -z);
-      finger.rotation.z = sign * (Math.PI / 2 - .16);
+      const length = [.030, .037, .034, .025][i];
+      put(j('Hand'), ball(.0085), steel, sign * .088, .002, -z);
+      const near = put(j('Hand'), new THREE.CapsuleGeometry(.0078, length * .5, 3, 8), shell, sign * (.093 + length * .35), 0, -z);
+      near.rotation.z = sign * (Math.PI / 2 - .10);
+      const far = put(j('Hand'), new THREE.CapsuleGeometry(.0068, length * .6, 3, 8), dark, sign * (.101 + length * 1.05), -.006, -z);
+      far.rotation.z = sign * (Math.PI / 2 - .26);
     });
-    const thumb = put(j('Hand'), new THREE.CapsuleGeometry(.0095, .032, 6, 12), dark, sign * .050, -.004, .049);
+    const thumb = put(j('Hand'), new THREE.CapsuleGeometry(.009, .018, 3, 8), shell, sign * .046, -.004, .043);
     thumb.rotation.set(Math.PI / 2, 0, -sign * .75);
+    const tip = put(j('Hand'), new THREE.CapsuleGeometry(.0075, .016, 3, 8), dark, sign * .064, -.007, .062);
+    tip.rotation.set(Math.PI / 2, 0, -sign * .75);
 
-    put(j('UpperLeg'), ball(.070), dark, 0, 0, 0);
-    put(j('UpperLeg'), turned([[.03, .056], [.07, .079], [.16, .080], [.30, .060], [.385, .045]]), shell);
-    put(j('LowerLeg'), ball(.050), dark);
-    put(j('LowerLeg'), new THREE.SphereGeometry(.042, 24, 14), shell, 0, 0, .023).scale.set(.95, 1.15, .72);
-    put(j('LowerLeg'), turned([[.045, .042], [.10, .059], [.17, .058], [.30, .040], [.395, .033]]), shell, 0, 0, -.004).rotation.x = -.045;
-    put(j('Foot'), ball(.036), dark);
-    put(j('Foot'), new THREE.TorusGeometry(.037, .0045, 10, 32), glow, 0, .022, 0).rotation.x = Math.PI / 2;
-    put(j('Foot'), box(.086, .066, .185, .030), shell, 0, -.053, .020);
-    put(j('Foot'), box(.090, .020, .190, .009), dark, 0, -.093, .020);
-    put(j('Toes'), box(.088, .046, .105, .022), shell, 0, .014, .040);
-    put(j('Toes'), box(.092, .020, .110, .009), dark, 0, -.008, .040);
+    // Thigh: a shell split by a dark side channel
+    put(j('UpperLeg'), ball(.062), dark);
+    put(j('UpperLeg'), rod(.026, .36), steel, 0, -.20, 0);
+    put(j('UpperLeg'), turned([[.035, .056], [.070, .076], [.160, .077], [.285, .058], [.345, .046]]), shell);
+    put(j('UpperLeg'), box(.012, .200, .040, .005), dark, sign * .0735, -.165, 0).rotation.z = sign * -.05;
+    put(j('UpperLeg'), box(.010, .150, .014, .004), trim, sign * .0785, -.165, 0).rotation.z = sign * -.05;
+    put(j('UpperLeg'), turned([[.300, .058], [.310, .0605], [.326, .0585], [.336, .053]]), trim);
+    screw(j('UpperLeg'), sign * .026, -.085, .073);
+    screw(j('UpperLeg'), -sign * .026, -.085, .073);
+
+    // Knee: hinge with a cap that stays in front
+    put(j('LowerLeg'), new THREE.CylinderGeometry(.040, .040, .086, 30), dark).rotation.z = Math.PI / 2;
+    for (const x of [.045, -.045]) put(j('LowerLeg'), new THREE.CylinderGeometry(.027, .027, .007, 6), steel, x, 0, 0).rotation.z = Math.PI / 2;
+    put(j('LowerLeg'), new THREE.SphereGeometry(.041, 28, 16), shell, 0, .002, .024).scale.set(.95, 1.18, .66);
+    put(j('LowerLeg'), box(.030, .010, .008, .003), trim, 0, .004, .0505);
+
+    // Shin and calf
+    put(j('LowerLeg'), rod(.022, .36), steel, 0, -.21, 0);
+    put(j('LowerLeg'), turned([[.055, .042], [.100, .057], [.170, .056], [.290, .040], [.350, .034]]), shell, 0, 0, -.006).rotation.x = -.04;
+    put(j('LowerLeg'), box(.032, .160, .016, .007), trim, 0, -.185, .0515).rotation.x = .06;
+    for (const x of [.030, -.030]) {
+      put(j('LowerLeg'), rod(.0055, .15), steel, x, -.315, -.034);
+      put(j('LowerLeg'), rod(.0095, .075), dark, x, -.275, -.034);
+    }
+
+    // Ankle bells, two rows, as a dancer ties them
+    put(j('Foot'), ball(.034), dark);
+    for (const [row, y] of [.040, .058].entries()) {
+      put(j('Foot'), ring(.0385, .005), trim, 0, y, 0).rotation.x = Math.PI / 2;
+      for (let i = 0; i < 12; i++) {
+        const a = (i + row / 2) * Math.PI / 6;
+        put(j('Foot'), new THREE.SphereGeometry(.0088, 7, 5), brass, Math.sin(a) * .046, y - .004, Math.cos(a) * .046);
+      }
+    }
+    // Shoe
+    put(j('Foot'), box(.082, .058, .175, .026), shell, 0, -.052, .022);
+    put(j('Foot'), box(.066, .030, .060, .012), dark, 0, -.022, .000);
+    for (const z of [.040, .062, .084]) put(j('Foot'), box(.060, .006, .009, .0025), trim, 0, -.0225 - (z - .04) * .05, z);
+    put(j('Foot'), box(.084, .026, .040, .010), trim, 0, -.066, -.052);
+    put(j('Foot'), box(.090, .018, .190, .008), dark, 0, -.094, .020);
+    put(j('Toes'), box(.084, .040, .100, .019), shell, 0, .014, .038);
+    put(j('Toes'), box(.092, .018, .110, .008), dark, 0, -.009, .040);
+  }
+
+  // One mesh per joint and material keeps the detail cheap to draw.
+  for (const name of JOINT_NAMES) {
+    const meshes = bones[name].children.filter(node => node instanceof THREE.Mesh);
+    for (const material of new Set(meshes.map(mesh => mesh.material as THREE.Material))) {
+      const same = meshes.filter(mesh => mesh.material === material);
+      const shapes = same.map(mesh => {
+        mesh.updateMatrix();
+        const flat = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+        mesh.geometry.dispose();
+        return flat.applyMatrix4(mesh.matrix);
+      });
+      const merged = new THREE.Mesh(mergeVertices(mergeGeometries(shapes)), material);
+      merged.receiveShadow = true;
+      merged.castShadow = material === shell || material === dark; // the rest lies inside their shadow
+      shapes.forEach(shape => shape.dispose());
+      bones[name].remove(...same);
+      bones[name].add(merged);
+    }
   }
 
   const toeTips = (['leftToes', 'rightToes'] as const).map(name => {

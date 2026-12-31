@@ -21,7 +21,7 @@ dialog.song-picker:modal {
 }
 .song-picker header { justify-content: space-between; margin: -6px -6px 12px 0; }
 .song-picker h2 { font: 700 21px/1.2 var(--sans); letter-spacing: -.015em; }
-.song-picker button { font-weight: 600; border-radius: 8px; }
+.song-picker button { font-weight: 600; border-radius: 4px; }
 .song-picker button:hover { background-color: var(--control); }
 .song-picker p,
 .picker-drop > span:first-of-type,
@@ -41,7 +41,7 @@ dialog.song-picker:modal {
   gap: 4px;
   padding: 4px;
   margin-bottom: 18px;
-  border-radius: 10px;
+  border-radius: 4px;
   background: var(--bg);
 }
 .song-picker [role="tab"] { color: var(--muted); }
@@ -60,7 +60,7 @@ dialog.song-picker:modal {
   flex-direction: column;
   padding: 28px 16px;
   background-color: var(--well);
-  border-radius: 12px;
+  border-radius: 4px;
 }
 .picker-drop > svg { color: var(--accent); margin-bottom: 6px; }
 .picker-drop strong { font: 600 18px var(--sans); letter-spacing: -.015em; }
@@ -75,7 +75,7 @@ dialog.song-picker:modal {
 .song-picker .picker-action {
   min-height: 44px;
   padding: 10px 18px;
-  border-radius: 8px;
+  border-radius: 4px;
   color: var(--ink);
   background-color: var(--accent);
 }
@@ -90,7 +90,7 @@ dialog.song-picker:modal {
 .picker-link a { gap: 5px; min-height: 24px; }
 .picker-link a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .song-picker .picker-switch { min-height: 36px; margin-top: -6px; }
-.song-picker .picker-failure { margin: 0; background: var(--danger-bg); border-radius: 8px; padding: 10px 12px; }
+.song-picker .picker-failure { margin: 0; background: var(--danger-bg); border-radius: 4px; padding: 10px 12px; }
 .picker-recovery { display: flex; gap: 8px; }
 .picker-recovery button { background: var(--control); padding: 8px; flex: 1; }
 .picker-recovery button:hover { background: var(--control-hover); }
@@ -103,7 +103,7 @@ dialog.song-picker:modal {
   padding: 8px 11px;
   background-color: var(--bg);
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: 4px;
   color: var(--text);
   font-size: 16px;
   font-weight: 400;
@@ -123,7 +123,7 @@ dialog.song-picker:modal {
   font-size: 13px;
   text-wrap: balance;
 }
-.picker-songs span { gap: 3px; font: 500 11px var(--sans); color: var(--muted); }
+.picker-songs span { gap: 3px; font: 500 12px var(--sans); color: var(--muted); }
 .picker-songs [aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
 .picker-songs [aria-pressed="true"] span { color: var(--accent); }
 .picker-timing {
@@ -143,7 +143,7 @@ dialog.song-picker:modal {
   .song-picker [role="tab"], .picker-attach, .picker-songs { gap: 5px; }
   .song-picker [role="tab"], .picker-attach, .picker-timing label { font-size: 13px; }
   .picker-songs button, .picker-attach small { font-size: 12px; }
-  .picker-songs span { font-size: 10px; }
+  .picker-songs span { font-size: 12px; }
   .picker-attach { padding-inline: 8px; }
   .picker-privacy { align-items: flex-start; }
   .picker-privacy svg { margin-top: 2px; }
@@ -151,3 +151,4 @@ dialog.song-picker:modal {
   .picker-timing.external label:first-child { grid-column: 1 / -1; }
   .picker-recovery button { font-size: 13px; gap: 5px; }
 }
+.song-picker .picker-drop ~ p { margin-top: 14px; }

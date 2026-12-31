@@ -8,6 +8,7 @@ export interface YouTubeClock {
   setPlaybackRate(rate: number): void;
   getPlayerState(): number;
   getAvailablePlaybackRates(): number[];
+  getVideoData?(): { title?: string };
 }
 
 const videoHosts = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']);
