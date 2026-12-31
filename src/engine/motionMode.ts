@@ -1,0 +1,42 @@
+export type MotionMode = 'adaptive' | 'auto' | 'filmi' | 'isolation' | 'urban' | 'mine' | 'cloud';
+export type MotionOptions = { learnedSteps: number; ai?: boolean };
+export type VideoReport = { videoSteps: number; totalSteps: number; learned: number; learnedSteps: number };
+
+/** A step can be visible in the preview without enough clear frames to remix. */
+export function videoSummary(reports: VideoReport[]): string {
+  let tracked = 0, total = 0, complete = 0;
+  for (const report of reports) {
+    tracked += report.videoSteps;
+    total += report.totalSteps;
+    complete += report.learned;
+  }
+  // Each response includes the whole library. Reimporting a recording can replace a group.
+  const library = reports.at(-1)?.learnedSteps ?? 0;
+  const source = reports.length > 1 ? ` across ${reports.length} videos` : '';
+  return `Tracked ${tracked} of ${total} steps${source}.` + (tracked < total ? ' Studio filled the gaps.' : '') +
+    ` ${complete} complete 8-count${complete === 1 ? '' : 's'} in this import, ${library} in the library.` +
+    (library < 2 ? ' Remix needs at least 2.' : ' Choose Remix my video steps under Movement.');
+}
+
+export const MODES: { id: MotionMode; label: string; hint: string }[] = [
+  { id: 'adaptive', label: 'Music driven', hint: 'Written gestures and footwork matched to mood and rhythm' },
+  { id: 'auto', label: 'AI dance', hint: 'New movement from the model trained for Studio' },
+  { id: 'filmi', label: 'AI · Filmi ensemble', hint: 'Open arms and big film-song shapes' },
+  { id: 'isolation', label: 'AI · Isolation groove', hint: 'Popping, waves and body isolations' },
+  { id: 'urban', label: 'AI · Urban fusion', hint: 'Jazz lines with hip-hop hits' },
+  { id: 'mine', label: 'Remix my video steps', hint: 'New combinations of steps learned from your dance videos' },
+  { id: 'cloud', label: 'My own AI', hint: 'Your AI account or local model chooses the steps. Studio builds the motion' },
+];
+
+/** Why a mode cannot run now, or null when it can. */
+export function modeBlocked(mode: MotionMode, options: MotionOptions, manual = false): string | null {
+  if (mode === 'adaptive') return null;
+  if (manual) return 'attach matching audio first';
+  if (mode === 'cloud') return options.ai ? null : 'connect it';
+  if (mode === 'mine') return options.learnedSteps < 2 ? 'needs 2 full 8-counts from video' : null;
+  return null;
+}
+
+export const requestStyle = (mode: MotionMode) => mode === 'adaptive' ? { style: 'adaptive' } :
+  mode === 'cloud' ? { style: 'adaptive', flavour: 'cloud' } :
+  { style: 'neural', flavour: mode === 'auto' ? undefined : mode };

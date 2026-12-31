@@ -1,0 +1,293 @@
+"""Turn body landmarks read from the user's own dance video into Studio motion.
+
+The page tracks one dancer and passes only landmark numbers. Counts where the dancer is hidden keep a generated base
+dance, so the routine always covers the whole song.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+
+import numpy as np
+from scipy.ndimage import gaussian_filter1d
+from scipy.spatial.transform import Rotation as R
+
+from beat_clock import BeatClock
+from rig import STAGE_TRAVEL, _continuous_quats, _leg_geometry, _mix_rotations, _stabilize_support
+
+VIDEO_STYLE = "From video"
+KEYFRAMES = 16
+# MediaPipe landmark numbers.
+NOSE, EARS, SHOULDERS, ELBOWS, WRISTS = 0, (7, 8), (11, 12), (13, 14), (15, 16)
+HIPS, KNEES, ANKLES, HEELS, TOES = (23, 24), (25, 26), (27, 28), (29, 30), (31, 32)
+CORE = [*SHOULDERS, *HIPS]
+LIMBS = [*ELBOWS, *WRISTS, *KNEES, *ANKLES]
+# Left and right joints of the 22-joint rig, for mirrored phrases.
+SWAP = np.array([0, 2, 1, 3, 5, 4, 6, 8, 7, 9, 11, 10, 12, 14, 13, 15, 17, 16, 19, 18, 21, 20])
+
+
+def _unit(v):
+    return v / np.maximum(1e-9, np.linalg.norm(v, axis=-1, keepdims=True))
+
+
+def _basis(x=None, y=None, z=None) -> R:
+    """Orthonormal frame. The first axis given in the call order y, then x or z, is exact."""
+    y = _unit(y)
+    if x is not None:
+        x = _unit(x - np.sum(x * y, axis=-1, keepdims=True) * y)
+        z = np.cross(x, y)
+    else:
+        z = _unit(z - np.sum(z * y, axis=-1, keepdims=True) * y)
+        x = np.cross(y, z)
+    return R.from_matrix(np.stack((x, y, z), axis=-1))
+
+
+def _aim(rest, direction) -> R:
+    """Shortest turn from a rest bone direction to the seen direction."""
+    a, b = np.broadcast_to(np.asarray(rest, float), direction.shape), _unit(direction)
+    w = 1 + np.sum(a * b, axis=1)
+    q = np.column_stack((np.cross(a, b), w))
+    q[w < 1e-4] = [0, 1, 0, 0]
+    return R.from_quat(q)
+
+
+def _limit(turn: R, degrees: float) -> R:
+    v = turn.as_rotvec()
+    size = np.linalg.norm(v, axis=1, keepdims=True)
+    return R.from_rotvec(v * np.minimum(1, np.radians(degrees) / np.maximum(1e-9, size)))
+
+
+def landmarks_to_rig(points: np.ndarray) -> np.ndarray:
+    """(frames, 33, 3) in metres, x to the dancer's left, y up, z forward -> local quaternions."""
+    p = points
+    pair = lambda ids: (p[:, ids[0]], p[:, ids[1]])  # noqa: E731
+    (hl, hr), (sl, sr) = pair(HIPS), pair(SHOULDERS)
+    up = (sl + sr - hl - hr) / 2
+    pelvis = _basis(x=hl - hr, y=up)
+    chest = _basis(x=sl - sr, y=up)
+    third = R.from_rotvec((pelvis.inv() * chest).as_rotvec() / 3)
+    q = np.zeros((len(p), 22, 4))
+    q[..., 3] = 1
+    q[:, 0] = pelvis.as_quat()
+    for joint in (3, 6, 9):
+        q[:, joint] = third.as_quat()
+    el, er = pair(EARS)
+    ahead = p[:, NOSE] - (el + er) / 2
+    head = _basis(x=el - er, y=np.cross(ahead, el - er))
+    look = _limit(chest.inv() * head, 48)
+    half = R.from_rotvec(look.as_rotvec() / 2).as_quat()
+    q[:, 12] = q[:, 15] = half
+    for side, sign, upper, lower in ((0, 1., 16, 18), (1, -1., 17, 19)):
+        rest = [sign, 0., 0.]
+        a = chest.inv().apply(p[:, ELBOWS[side]] - p[:, SHOULDERS[side]])
+        arm = _aim(rest, a)
+        q[:, upper] = arm.as_quat()
+        b = (chest * arm).inv().apply(p[:, WRISTS[side]] - p[:, ELBOWS[side]])
+        q[:, lower] = _limit(_aim(rest, b), 155).as_quat()
+    front = pelvis.apply([0., 0., 1.])
+    for side, joint in ((0, 1), (1, 2)):
+        thigh_v = p[:, KNEES[side]] - p[:, HIPS[side]]
+        shin_v = p[:, ANKLES[side]] - p[:, KNEES[side]]
+        axis = _unit(p[:, ANKLES[side]] - p[:, HIPS[side]])
+        bend = thigh_v - np.sum(thigh_v * axis, axis=1, keepdims=True) * axis
+        # A straight leg has no bend plane, so its kneecap follows the pelvis and foot.
+        shoe = p[:, TOES[side]] - p[:, HEELS[side]]
+        pole = 6 * bend + .5 * front + .5 * _unit(shoe)
+        thigh = _basis(y=-thigh_v, z=pole)
+        shin = _basis(y=-shin_v, z=pole)
+        ground = shoe.copy()
+        ground[:, 1] = np.clip(ground[:, 1], -.12, .12)
+        foot = _basis(z=ground, y=np.broadcast_to([0., 1., 0.], shoe.shape))
+        q[:, joint] = (pelvis.inv() * thigh).as_quat()
+        q[:, joint + 3] = (thigh.inv() * shin).as_quat()
+        q[:, joint + 6] = _limit(shin.inv() * foot, 70).as_quat()
+    return q
+
+
+def _prepare(frames: list, times: np.ndarray):
+    """Fill short tracking gaps and return points, stage travel and a 0..1 confidence."""
+    n = len(frames)
+    seen = np.zeros(n, dtype=bool)
+    points = np.zeros((n, 33, 3))
+    travel = np.zeros(n)
+    for i, row in enumerate(frames):
+        if row is None:
+            continue
+        a = np.asarray(row["w"], dtype=float).reshape(33, 4)
+        if not np.isfinite(a).all() or not np.isfinite([row["x"]]).all():
+            continue
+        # A close-up has no legs. Never invent them from a guess.
+        if a[CORE, 3].min() < .45 or np.sort(a[LIMBS, 3])[2] < .30:
+            continue
+        points[i] = a[:, :3] * [1, -1, -1]
+        travel[i] = float(row["x"]) / STAGE_TRAVEL
+        seen[i] = True
+    if seen.sum() < 2:
+        raise ValueError("No full-length dancer was found. Use a clip where the head and feet stay visible.")
+    at = np.flatnonzero(seen)
+    grid = times
+    flat = points.reshape(n, -1)
+    for k in range(flat.shape[1]):
+        flat[:, k] = np.interp(grid, grid[at], flat[at, k])
+    travel = np.interp(grid, grid[at], travel[at])
+    # Distance in time to the closest tracked frames on both sides.
+    before = grid[at[np.clip(np.searchsorted(at, np.arange(n), side="right") - 1, 0, None)]]
+    after = grid[at[np.clip(np.searchsorted(at, np.arange(n)), None, len(at) - 1)]]
+    gap = np.where(seen, 0, np.maximum(np.abs(grid - before), np.abs(after - grid)))
+    return points, travel, (gap <= .35).astype(float), float(seen.mean())
+
+
+VISIBLE = .65  # quieter than this and the plain fallback name is more honest
+
+
+def _phrase_moves(q: np.ndarray, roots: np.ndarray, clear: np.ndarray) -> tuple[list, list]:
+    """Score plain-word labels against the actual joint path. A score of 1 is large, VISIBLE is enough to see."""
+    names = ("Left", "Right")
+    hands, bends = [], []
+    for upper, lower, sign in ((16, 18, 1.), (17, 19, -1.)):
+        arm = R.from_quat(q[:, upper])
+        u, f = arm.apply([sign, 0., 0.]), (arm * R.from_quat(q[:, lower])).apply([sign, 0., 0.])
+        hand = .27 * u + .25 * f
+        hand[:, 0] *= sign  # positive is away from the body on both sides
+        hands.append(hand)
+        bends.append(np.degrees(np.arccos(np.clip(np.sum(u * f, axis=1), -1, 1))))
+    high = [float(np.percentile(h[:, 1], 88)) for h in hands]
+    across = [float(np.percentile(-h[:, 0], 90)) for h in hands]
+    front = [float(np.percentile(h[:, 2], 85)) for h in hands]
+    wide = min(float(np.percentile(h[:, 0], 80)) for h in hands)
+    top, cross, reach = int(np.argmax(high)), int(np.argmax(across)), int(np.argmax(front))
+    arms = [
+        (min(high) / .26, "Both hands high"), (max(high) / .22, f"{names[top]} hand high"),
+        (wide / .40, "Arms wide open"), (across[cross] / .09, f"{names[cross]} arm across"),
+        (front[reach] / .36, f"{names[reach]} arm reach"),
+        (min(float(np.median(b)) for b in bends) / 72, "Bent-elbow hits"),
+        (float(np.mean([h[:, 1].std() for h in hands])) / .13, "Arm swings"), (VISIBLE, "Relaxed arms"),
+    ]
+    pelvis = R.from_quat(q[:, 0])
+    ahead, side = pelvis.apply([0., 0., 1.]), pelvis.apply([1., 0., 0.])
+    yaw = np.degrees(np.unwrap(np.arctan2(ahead[:, 0], ahead[:, 2])))
+    roll = np.degrees(np.arcsin(np.clip(side[:, 1], -1, 1)))
+    lifted = int(np.argmax(clear.max(axis=0)))
+    up = clear > .035
+    taps = int(np.sum(np.diff(up.astype(int), axis=0) == 1))
+    feet = [
+        (float(clear.max()) / .26, f"{names[lifted]} leg lift"), (float(np.ptp(yaw)) / 80, "Body turn"),
+        (float(np.ptp(roots[:, 0])) / .50, "Side travel"), (float(np.ptp(roots[:, 2])) / .42, "Forward and back"),
+        (float(np.ptp(roots[:, 1])) / .17, "Deep knee dip"), (float(roll.std()) / 5.5, "Hip sway"),
+        (taps / 9, "Quick steps"), (taps / 4 if taps < 9 else 0, "Step touch"), (VISIBLE, "Grounded groove"),
+    ]
+    return arms, feet
+
+
+def name_phrases(q: np.ndarray, roots: np.ndarray, clear: np.ndarray, parts: list[slice]) -> list[tuple[str, str]]:
+    """Name every phrase by what stands out in it, so one habit does not label the whole song."""
+    used: dict[str, int] = {}
+    result, last = [], ("", "")
+    for part in parts:
+        pair = []
+        for options, before in zip(_phrase_moves(q[part], roots[part], clear[part]), last):
+            true = [(min(score, 2.2) / (1 + .45 * used.get(word, 0)) * (.6 if word == before else 1), word)
+                    for score, word in options if score >= VISIBLE]
+            pair.append(max(true)[1])
+            used[pair[-1]] = used.get(pair[-1], 0) + 1
+        # A label counts less with every use, and slowly recovers over the song.
+        used = {word: count * .88 for word, count in used.items()}
+        last = tuple(pair)
+        result.append(last)
+    return result
+
+
+def compose_from_video(song: dict, base: dict, frames: list, sample_fps: float) -> tuple[dict, np.ndarray, dict]:
+    """Lay the tracked dancer over a base dance for the same song and beat grid."""
+    duration = float(song["durationSec"])
+    fps = base["motion"]["fps"]
+    count = len(base["motion"]["roots"])
+    times = np.arange(len(frames)) / sample_fps
+    points, travel, sure, tracked = _prepare(frames, times)
+    points = gaussian_filter1d(points, max(.4, .050 * sample_fps), axis=0)
+    source = _continuous_quats(landmarks_to_rig(points))
+    clock_times = np.arange(count) / fps
+    x = np.clip(clock_times * sample_fps, 0, len(frames) - 1)
+    a = np.minimum(x.astype(int), max(0, len(frames) - 2))
+    b = np.minimum(a + 1, len(frames) - 1)
+    seen_q = _mix_rotations(source[a], source[b], x - a)
+    seen_q = gaussian_filter1d(_continuous_quats(seen_q), .020 * fps, axis=0)
+    seen_q /= np.maximum(1e-9, np.linalg.norm(seen_q, axis=2, keepdims=True))
+    side = np.interp(clock_times, times, gaussian_filter1d(travel, .12 * sample_fps))
+    # Camera pans shift the whole picture. Keep the steps and drop the slow drift.
+    side = np.clip(side - gaussian_filter1d(side, 2.4 * fps), -.62, .62)
+    weight = np.interp(clock_times, times, sure)
+    weight[clock_times > times[-1] + .2] = 0
+    # Ignore flickers, then fade between the dancer and the generated base.
+    weight = (gaussian_filter1d(weight, .22 * fps) > .5).astype(float)
+    weight = gaussian_filter1d(weight, .12 * fps)
+    base_q = base["motion"]["rotations"]
+    base_r = base["motion"]["roots"]
+    quats = _mix_rotations(base_q, seen_q, weight, transition=False)
+    quats /= np.maximum(1e-9, np.linalg.norm(quats, axis=2, keepdims=True))
+    height, _, legs = _leg_geometry(quats)
+    roots = np.column_stack((base_r[:, 0] * (1 - weight) + side * weight,
+                             base_r[:, 1] * (1 - weight) + height * weight, base_r[:, 2] * (1 - weight)))
+    _stabilize_support(roots, quats, fps)
+    clear = np.stack([np.maximum(0, height + leg[6][:, 1]) for leg in legs], axis=1)
+
+    clock = BeatClock.from_analysis(song)
+    learned, seen_steps = [], 0
+    steps = [dict(s) for s in base["steps"]]
+    counts = clock.frame_counts(fps)
+    parts = [slice(step["startFrame"], step["endFrame"] + 1) for step in steps]
+    names = name_phrases(quats, roots, clear, parts)
+    for i, step in enumerate(steps):
+        part = parts[i]
+        if float(weight[part].mean()) < .7:
+            continue
+        seen_steps += 1
+        arms, feet = names[i]
+        spread = np.abs(np.diff(quats[part], axis=0)).sum(axis=(1, 2)).mean() * fps
+        step.update(id=f"video-{i + 1}", moveName=f"{arms} · {feet}", gesture=arms, footwork=feet,
+                    label=f"Step {i + 1} - {arms}", cue=f"Copied from your video. {arms}, {feet.lower()}.",
+                    callCue="Copied from your video.", reply="", replyCue="",
+                    difficulty="hard" if spread > 24 else "easy" if spread < 9 else "medium")
+        marks = 8 * i + .5 * np.arange(KEYFRAMES)
+        if marks[-1] <= counts[-1] and weight[np.searchsorted(counts, marks).clip(0, count - 1)].min() > .6:
+            at = np.searchsorted(counts, marks).clip(0, count - 1)
+            mats = R.from_quat(quats[at].reshape(-1, 4)).as_matrix().reshape(KEYFRAMES, 22, 3, 3)
+            six = np.concatenate((mats[..., 0], mats[..., 1]), axis=-1).reshape(KEYFRAMES, 132)
+            place = roots[at].copy()
+            place[:, 0] -= place[:, 0].mean()
+            learned.append(np.concatenate((six, place), axis=1).astype(np.float32))
+    if not seen_steps:
+        raise ValueError("The dancer was not visible for a whole 8-count. Try a longer or wider clip.")
+    if not np.isfinite(roots).all() or not np.isfinite(quats).all():
+        raise ValueError("The tracked movement was not usable. Try a clearer clip.")
+    meta = dict(base["meta"], style=VIDEO_STYLE, planner="video-pose", generator="studio",
+                createdAt=dt.datetime.now(dt.timezone.utc).isoformat(),
+                id=hashlib.sha256(f"video:{song['audioSha256']}:{len(frames)}:{tracked:.4f}".encode()).hexdigest()[:12],
+                videoSteps=seen_steps)
+    dance = dict(base, meta=meta, steps=steps, motion=dict(base["motion"], roots=roots, rotations=quats))
+    report = {"videoSteps": seen_steps, "totalSteps": len(steps), "tracked": round(tracked, 3), "learned": len(learned)}
+    return dance, (np.stack(learned) if learned else np.empty((0, KEYFRAMES, 135), np.float32)), report
+
+
+def _mirror(phrases: np.ndarray) -> np.ndarray:
+    """Left-right reflection of 6D joint rotations and root positions."""
+    six = phrases[..., :132].reshape(*phrases.shape[:-1], 22, 6)[..., SWAP, :].copy()
+    # Reflecting M in x gives S M S: flip the sign of entries with exactly one x index.
+    six[..., [1, 2, 3]] *= -1
+    root = phrases[..., 132:].copy()
+    root[..., 0] *= -1
+    return np.concatenate((six.reshape(*phrases.shape[:-1], 132), root), axis=-1)
+
+
+def remix_phrases(rng: np.random.Generator, library: np.ndarray, count: int) -> np.ndarray:
+    """New phrases: the footwork of one learned phrase under the upper body of another."""
+    both = np.concatenate((library, _mirror(library)))
+    lower = np.r_[np.arange(0, 6), np.concatenate([np.arange(j * 6, j * 6 + 6) for j in (1, 2, 4, 5, 7, 8, 10, 11)]),
+                  np.arange(132, 135)]
+    feet = both[rng.integers(0, len(both), count)]
+    arms = both[rng.integers(0, len(both), count)].copy()
+    # Start the arm phrase on count 1 or 5, which keeps its accents on the beat.
+    for i in np.flatnonzero(rng.random(count) < .4):
+        arms[i] = np.roll(arms[i], KEYFRAMES // 2, axis=0)
+    arms[..., lower] = feet[..., lower]
+    return arms

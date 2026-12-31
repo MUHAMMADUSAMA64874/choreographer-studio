@@ -1,0 +1,70 @@
+import { describe, expect, it, vi } from 'vitest';
+import { encodeWav, evenFrames, trackVideo, trackingRate, videoFileError, type Tracked } from './videoPose';
+
+const sample = (time: number, hipX = .5, torso = .25): Tracked => ({ time, hipX, torso, w: Array(132).fill(0) });
+
+function clip() {
+  const controller = new AbortController();
+  const video = Object.assign(new EventTarget(), {
+    videoWidth: 32, videoHeight: 32, pause: vi.fn(), play: vi.fn(async () => {}),
+    requestVideoFrameCallback: vi.fn((_fn: VideoFrameRequestCallback) => 8),
+    cancelVideoFrameCallback: vi.fn(),
+  });
+  const model = { detectForVideo: vi.fn() };
+  const run = () => trackVideo(video as unknown as HTMLVideoElement,
+    model as unknown as Parameters<typeof trackVideo>[1], 10, controller.signal, vi.fn());
+  return { run, controller, video, model };
+}
+
+it('finishes during tracker warmup without starting the clip', async () => {
+  const { run, controller, video, model } = clip();
+  model.detectForVideo.mockImplementationOnce(() => controller.abort());
+  video.play.mockRejectedValueOnce(new Error('unexpected playback'));
+  await expect(run()).resolves.toEqual([]);
+  expect(video.play).not.toHaveBeenCalled();
+});
+
+it('cancels pending frames and ignores late callbacks when playback fails', async () => {
+  const { run, video, controller, model } = clip();
+  video.play.mockRejectedValueOnce(new Error('cannot play'));
+  await expect(run()).rejects.toThrow('cannot play');
+  expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(8);
+  video.requestVideoFrameCallback.mock.calls[0][0](0, { mediaTime: 1 } as VideoFrameCallbackMetadata);
+  controller.abort();
+  expect(model.detectForVideo).toHaveBeenCalledTimes(4);
+  expect(video.pause).toHaveBeenCalledTimes(1);
+});
+
+describe('dance video input', () => {
+  it('keeps cut-aways empty and fills an even grid', () => {
+    const seen = Array.from({ length: 60 }, (_, i) => i / 15).filter(t => t < 1 || t > 2).map(t => sample(t));
+    const frames = evenFrames(seen, 4);
+    expect(frames).toHaveLength(60);
+    expect(frames[5]).not.toBeNull();
+    expect(frames[22]).toBeNull();
+    expect(frames[45]).not.toBeNull();
+  });
+  it('measures travel in body lengths, so distance from the camera does not matter', () => {
+    const near = evenFrames(Array.from({ length: 30 }, (_, i) => sample(i / 15, .8, .4)), 2)[10]!.x;
+    const far = evenFrames(Array.from({ length: 30 }, (_, i) => sample(i / 15, .4, .2)), 2)[10]!.x;
+    expect(near).toBeCloseTo(far, 6);
+  });
+  it('slows the clip on a slow PC so no step is skipped', () => {
+    expect(trackingRate(20)).toBe(1);
+    expect(trackingRate(160)).toBeCloseTo(1 / 3, 5);
+    expect(trackingRate(5000)).toBe(.1);
+  });
+  it('returns only empty frames when nobody is visible', () => {
+    expect(evenFrames([], 2).every(f => f === null)).toBe(true);
+  });
+  it('writes a playable mono header', async () => {
+    const view = new DataView(await encodeWav([new Float32Array([0, 1, -1]), new Float32Array([0, 1, -1])], 44100).arrayBuffer());
+    expect(view.byteLength).toBe(50);
+    expect(view.getUint32(24, true)).toBe(44100);
+    expect(view.getInt16(46, true)).toBe(32767);
+  });
+  it('explains unsupported files', () => {
+    expect(videoFileError({ name: 'a.mp3', size: 3 })).toMatch(/MP4/);
+    expect(videoFileError({ name: 'a.MP4', size: 3 })).toBeNull();
+  });
+});

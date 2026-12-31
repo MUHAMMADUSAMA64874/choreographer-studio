@@ -1,0 +1,13 @@
+{
+  "name": "Choreographer Studio",
+  "short_name": "Choreographer",
+  "description": "Turn a song into a 3D dance. Check beats, loop a step and practise at your own speed.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e1014",
+  "theme_color": "#0e1014",
+  "icons": [
+    { "src": "/favicon.ico", "sizes": "16x16 32x32 48x48 64x64", "type": "image/x-icon" }
+  ]
+}

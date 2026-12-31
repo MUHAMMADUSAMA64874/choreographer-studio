@@ -1,0 +1,59 @@
+Choreographer Studio
+Copyright (c) 2026-2027 Muhammad Usama
+Licensed under the Common Public Attribution License 1.0. See LICENSE.
+
+The dance planner, the AI dance model, the robot and the page are this project's own work.
+They stand on the open-source work and free data below. Thank you.
+
+
+IN THIS REPOSITORY
+
+public/models/yamnet.onnx
+  YAMNet, a sound recognition model by Manoj Plakal and Dan Ellis, Google.
+  Copyright 2019 The TensorFlow Authors. Apache License 2.0.
+  https://github.com/tensorflow/models/tree/master/research/audioset/yamnet
+  Changed: Google's quantized TensorFlow Lite file was converted to ONNX. No weight was altered.
+  The label names come from the AudioSet ontology by Google, CC BY-SA 4.0.
+
+public/models/motion.onnx
+  Trained for this project with training/train.py. Its training data was
+  1. dance recordings from the CMU Graphics Lab Motion Capture Database, and
+  2. dances written by this project's own planner.
+  The data used in this project was obtained from mocap.cs.cmu.edu.
+  The database was created with funding from NSF EIA-0196217.
+  CMU allows its use in commercial products but not reselling the data itself.
+  The recordings are not in this repository. BVH conversion by B. Hahne (cgspeed.com).
+
+public/fonts
+  Instrument Sans. Copyright 2022 The Instrument Sans Project Authors. SIL Open Font License 1.1.
+  See public/fonts/OFL.txt.
+
+engine/dsp.py
+  Beat tracking and tempo follow the algorithms in librosa, rewritten for this project.
+  ## ISC License
+
+  Copyright (c) 2013--2026, librosa development team.
+
+  Permission to use, copy, modify, and/or distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+  ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+LOADED OR BUNDLED WHEN THE PAGE RUNS
+
+React, three.js, React Three Fiber, drei, ONNX Runtime Web: MIT License.
+Lucide icons: ISC License.
+MediaPipe Tasks Vision and the Pose Landmarker models, Google: Apache License 2.0.
+Pyodide: Mozilla Public License 2.0. https://github.com/pyodide/pyodide
+Python: PSF License. NumPy and SciPy: BSD 3-Clause License. OpenBLAS: BSD 3-Clause License.
+
+The Apache License 2.0 is at https://www.apache.org/licenses/LICENSE-2.0
+The Mozilla Public License 2.0 is at https://www.mozilla.org/MPL/2.0/
