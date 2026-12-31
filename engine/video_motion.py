@@ -245,8 +245,8 @@ def compose_from_video(song: dict, base: dict, frames: list, sample_fps: float) 
         arms, feet = names[i]
         spread = np.abs(np.diff(quats[part], axis=0)).sum(axis=(1, 2)).mean() * fps
         step.update(id=f"video-{i + 1}", moveName=f"{arms} · {feet}", gesture=arms, footwork=feet,
-                    label=f"Step {i + 1} - {arms}", cue=f"Copied from your video. {arms}, {feet.lower()}.",
-                    callCue="Copied from your video.", reply="", replyCue="",
+                    label=f"Step {i + 1} - {arms}", cue=f"Copied from the video. {arms}, {feet.lower()}.",
+                    callCue="Copied from the video.", reply="", replyCue="",
                     difficulty="hard" if spread > 24 else "easy" if spread < 9 else "medium")
         marks = 8 * i + .5 * np.arange(KEYFRAMES)
         if marks[-1] <= counts[-1] and weight[np.searchsorted(counts, marks).clip(0, count - 1)].min() > .6:
