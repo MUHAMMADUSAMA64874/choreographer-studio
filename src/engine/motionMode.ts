@@ -15,15 +15,15 @@ export function videoSummary(reports: VideoReport[]): string {
   const source = reports.length > 1 ? ` across ${reports.length} videos` : '';
   return `Tracked ${tracked} of ${total} steps${source}.` + (tracked < total ? ' Studio filled the gaps.' : '') +
     ` ${complete} complete 8-count${complete === 1 ? '' : 's'} in this import, ${library} in the library.` +
-    (library < 2 ? ' Remix needs at least 2.' : ' Choose Remix my video steps under Movement.');
+    (library < 2 ? ' Remix needs at least 2.' : ' To mix them, open Show new steps and choose Remix my video steps.');
 }
 
 export const MODES: { id: MotionMode; label: string; hint: string }[] = [
   { id: 'adaptive', label: 'Music driven', hint: 'Written gestures and footwork matched to mood and rhythm' },
   { id: 'auto', label: 'AI dance', hint: 'New movement from the model trained for Studio' },
-  { id: 'filmi', label: 'AI · Filmi ensemble', hint: 'Open arms and big film-song shapes' },
-  { id: 'isolation', label: 'AI · Isolation groove', hint: 'Popping, waves and body isolations' },
-  { id: 'urban', label: 'AI · Urban fusion', hint: 'Jazz lines with hip-hop hits' },
+  { id: 'filmi', label: 'AI filmi ensemble', hint: 'Open arms and big film-song shapes' },
+  { id: 'isolation', label: 'AI isolation groove', hint: 'Popping, waves and body isolations' },
+  { id: 'urban', label: 'AI urban fusion', hint: 'Jazz lines with hip-hop hits' },
   { id: 'mine', label: 'Remix my video steps', hint: 'New combinations of steps learned from your dance videos' },
   { id: 'cloud', label: 'My own AI', hint: 'Your AI account or local model chooses the steps. Studio builds the motion' },
 ];

@@ -2,9 +2,10 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AudioAnalysis, ChoreoV1, LiveScoreFrame } from '../types/choreo';
 import type { FailedVideo, VideoChoice } from '../components/SongPicker';
 import type { YouTubeClock } from './youtube';
-import { analyze, danceFromVideo, importDance, makeDance, openSong, savedDance, youtubeSong } from './studio';
+import { analyze, copiedSong, danceFromVideo, heardSong, importDance, makeDance, openSong, savedDance, youtubeSong } from './studio';
 import { modeBlocked, requestStyle, videoSummary, type MotionMode, type MotionOptions, type VideoReport } from './motionMode';
 import type { TrackView } from '../components/VideoTracker';
+import { shareTab, watchVideo } from './watch';
 import { soundtrack, trackVideo, evenFrames, SAMPLE_FPS } from './videoPose';
 
 export type VideoSource = VideoChoice & { key: number; file?: File };
@@ -33,7 +34,7 @@ interface SongLoadingDeps {
   verifiedOffset: number;
   isPlaying: boolean;
   pending: MutableRefObject<AbortController | null>;
-  openRequest: MutableRefObject<{ signal: AbortSignal; file?: File } | null>;
+  openRequest: MutableRefObject<{ signal: AbortSignal; file?: File; stream?: MediaStream } | null>;
   startOnLoad: MutableRefObject<boolean>;
   resumeAudioAt: MutableRefObject<number | null>;
   samplesRef: MutableRefObject<LiveScoreFrame[]>;
@@ -99,14 +100,25 @@ export function useSongLoading(deps: SongLoadingDeps) {
     deps.setChoreo(next);
   }
 
-  function openVideo(choice:VideoChoice, file?:File) {
+  /** Copy the dance of a YouTube video. A video copied before opens at once. */
+  async function copyVideo(choice: VideoChoice) {
+    try {
+      openVideo(choice, undefined, await copiedSong(choice.id).catch(() => undefined) ? undefined : await shareTab());
+    } catch (err) {
+      deps.setPickerOpen(false);
+      deps.setStatusError((err as Error).message);
+    }
+  }
+
+  function openVideo(choice:VideoChoice, file?:File, stream?:MediaStream) {
     deps.setPickerOpen(false);
     deps.setFailedVideo(null);
     deps.setFocusStage(false);
     deps.setShowCamera(false);
     const signal = begin('Opening YouTube…');
     deps.setClock(null);
-    deps.openRequest.current = {signal,file};
+    signal.addEventListener('abort', () => stream?.getTracks().forEach(track => track.stop()), { once: true });
+    deps.openRequest.current = {signal,file,stream};
     deps.setOpening({...choice,key:Date.now(),file});
   }
 
@@ -166,6 +178,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
         'Choose a video between 5 seconds and 15 minutes, or use an MP3.');
       return;
     }
+    if (request.stream) return watchDance(request.stream, deps.opening, player, duration, request.signal);
     await loadSong(request.file, { choice:deps.opening, player, duration, signal:request.signal });
   }
 
@@ -188,7 +201,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
       if (signal.aborted) return;
       const previous = cached && data.timingSource === 'manual' &&
         (Math.abs(cached.audio.bpm-data.bpm) > .001 || Math.abs(cached.audio.beatOffsetSec-data.beatOffsetSec) > .001) ? null : cached;
-      const restore = previous && (isAdaptive(previous) || isFromVideo(previous)) && !file && !link;
+      const restore = previous && (isAdaptive(previous) || isFromVideo(previous)) && !file && (!link || data.timingSource !== 'manual');
       if (!restore) deps.setBusy(data.timingSource === 'manual'
         ? 'Building a timing-only rehearsal…' : 'Listening for mood and rhythm across the whole track…');
       const oldSeed = data.songId === deps.analysis?.songId ? deps.choreo.meta.seed : previous?.meta.seed;
@@ -210,7 +223,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
       deps.setVerifiedBpm(generated.audio.bpm);
       deps.setVerifiedOffset(generated.audio.beatOffsetSec);
       install(generated, url ?? null, Boolean(file && !link));
-      if (link && !file) deps.setShowVerifier(true);
+      if (link && data.timingSource === 'manual') deps.setShowVerifier(true);
     } catch (err) {
       if (!signal.aborted) deps.setStatusError(err instanceof Error ? err.message : 'Could not load the song.');
     } finally {
@@ -283,6 +296,56 @@ export function useSongLoading(deps: SongLoadingDeps) {
     }
   }
 
+  async function watchDance(stream: MediaStream, choice: VideoSource, player: YouTubeClock, duration: number, signal: AbortSignal) {
+    let model: import('@mediapipe/tasks-vision').PoseLandmarker | null = null;
+    try {
+      deps.setBusy('Loading the body tracker…');
+      const { loadPoseModel } = await import('./poseModel');
+      model = await loadPoseModel('full').catch(() => {
+        throw new Error('The body tracker could not load. Check your internet connection and try again.');
+      });
+      signal.throwIfAborted();
+      deps.setBusy('Copying the steps while the video plays once. Keep this tab in front.');
+      const { seen, sound } = await watchVideo({
+        stream, player, duration, model, signal, frame: document.querySelector('.video-dock .youtube-player')!,
+        onReady: video => deps.setTracking({ video, share: 0 }),
+        onProgress: (share, body) => deps.setTracking(view => view && { ...view, share, body }),
+      });
+      deps.setTracking(null);
+      if (!seen.length) throw new Error('No dancer was visible. Choose a video that shows a dancer from head to toe.');
+      deps.setBusy('Listening for beats…');
+      const data = await heardSong(choice.id, player.getVideoData?.().title || choice.title, sound, signal);
+      deps.setBusy('Teaching the steps to the robot…');
+      const { dance, report } = await danceFromVideo(
+        { songId: data.songId, sampleFps: SAMPLE_FPS, seed: newSeed(), frames: evenFrames(seen, data.durationSec) }, signal) as Learned;
+      signal.throwIfAborted();
+      player.seekTo(0, true);
+      player.pauseVideo();
+      deps.setSavedMix(dance);
+      deps.setVideo(choice);
+      deps.setClock(player);
+      deps.setAnalysis(data);
+      deps.setVerifiedBpm(dance.audio.bpm);
+      deps.setVerifiedOffset(dance.audio.beatOffsetSec);
+      install(dance, null, false);
+      deps.setNotice(learnedNotice([report]));
+    } catch (err) {
+      if (!signal.aborted) deps.setStatusError(err instanceof Error ? err.message : 'Could not copy this dance.');
+    } finally {
+      stream.getTracks().forEach(track => track.stop());
+      model?.close();
+      void deps.refreshOptions();
+      if (!signal.aborted) {
+        deps.setTracking(null);
+        deps.openRequest.current = null;
+        deps.setOpening(null);
+        deps.setBusy('');
+      }
+    }
+  }
+
+  const learnedNotice = (reports: VideoReport[]) => 'Press Play to watch, or Coach to learn it with your camera. ' + videoSummary(reports);
+
   async function learnFromVideo(files: File[]) {
     const signal = begin('Reading the soundtrack…');
     deps.setPickerOpen(false);
@@ -310,7 +373,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
         deps.setVerifiedBpm(dance.audio.bpm);
         deps.setVerifiedOffset(dance.audio.beatOffsetSec);
         install(dance, URL.createObjectURL(audio), false);
-        deps.setNotice(videoSummary(reports));
+        deps.setNotice(learnedNotice(reports));
       }
       if (failed.length) deps.setStatusError(failed.join(' '));
     } finally {
@@ -369,5 +432,5 @@ export function useSongLoading(deps: SongLoadingDeps) {
     }
   }
 
-  return { begin, install, loadSong, openVideo, openExternal, videoFailure, videoReady, regenerate, learnFromVideo, handleImportChoreoFile };
+  return { begin, install, loadSong, copyVideo, openVideo, openExternal, videoFailure, videoReady, regenerate, learnFromVideo, handleImportChoreoFile };
 }
