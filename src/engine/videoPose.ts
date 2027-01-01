@@ -1,4 +1,5 @@
 import type { NormalizedLandmark, Landmark, PoseLandmarker } from '@mediapipe/tasks-vision';
+import type { Body, Picture } from './dancers';
 
 export const SAMPLE_FPS = 15;
 export type Tracked = { time: number; w: number[]; hipX: number; torso: number };
@@ -53,6 +54,60 @@ export function readBody(time: number, image: NormalizedLandmark[], world: Landm
   };
 }
 
+/** Looks at one picture: everyone in it, the colour of their clothes, and whether the camera just cut. */
+export function createEye(model: PoseLandmarker) {
+  const W = 160, H = 90;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const pen = canvas.getContext('2d', { willReadFrequently: true })!;
+  let before: Float32Array | undefined;
+  let stamp = 0;
+  return (video: HTMLVideoElement, time: number): Picture & { outlines: NormalizedLandmark[][] } => {
+    pen.drawImage(video, 0, 0, W, H);
+    const { data } = pen.getImageData(0, 0, W, H);
+    // A cut changes most of a coarse picture at once. A moving dancer does not.
+    const blocks = new Float32Array(16 * 9 * 3);
+    for (let i = 0; i < data.length; i += 4) {
+      const pixel = i / 4, block = (Math.floor(Math.floor(pixel / W) / 10) * 16 + Math.floor(pixel % W / 10)) * 3;
+      for (let c = 0; c < 3; c++) blocks[block + c] += data[i + c] / 25500;
+    }
+    let changed = 0;
+    if (before) for (let i = 0; i < blocks.length; i += 3) {
+      if (Math.abs(blocks[i] - before[i]) + Math.abs(blocks[i + 1] - before[i + 1]) + Math.abs(blocks[i + 2] - before[i + 2]) > .22) changed++;
+    }
+    before = blocks;
+    const cut = changed > 16 * 9 * .5;
+
+    /** Brightness, red-green and yellow-blue of a patch of cloth between four joints. */
+    const cloth = (p: NormalizedLandmark[], a: number, b: number, c: number, d: number, from: number, to: number) => {
+      const seen: number[][] = [];
+      for (let u = .15; u < .9; u += .175) for (let v = from; v <= to; v += .15) {
+        const mix = (k: 'x' | 'y') => (p[a][k] * (1 - u) + p[b][k] * u) * (1 - v) + (p[c][k] * (1 - u) + p[d][k] * u) * v;
+        const x = Math.floor(mix('x') * W), y = Math.floor(mix('y') * H);
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const [r, g, bl] = [0, 1, 2].map(k => data[(y * W + x) * 4 + k] / 255);
+        seen.push([(r + g + bl) / 3, (r - g) / 2, (r + g) / 4 - bl / 2]);
+      }
+      return [0, 1, 2].map(i => seen.length ? median(seen.map(s => s[i])) : 0);
+    };
+    stamp = Math.max(stamp + 1, performance.now());
+    const found = model.detectForVideo(video, stamp);
+    const aspect = video.videoWidth / Math.max(1, video.videoHeight);
+    const bodies: Body[] = [], outlines: NormalizedLandmark[][] = [];
+    found.landmarks.forEach((image, i) => {
+      const body = readBody(time, image, found.worldLandmarks[i], aspect);
+      if (body.torso < .035 || Math.min(image[11].visibility ?? 1, image[12].visibility ?? 1) < .4) return;
+      // The tracker can report the same person twice.
+      if (bodies.some(b => Math.hypot(b.hipX - body.hipX, b.hipY - (image[23].y + image[24].y) / 2) < .35 * body.torso)) return;
+      outlines.push(image);
+      bodies.push({ ...body, hipY: (image[23].y + image[24].y) / 2,
+        tall: (image[23].y + image[24].y) / 2 - image[0].y,
+        look: [...cloth(image, 11, 12, 23, 24, .15, .8), ...cloth(image, 23, 24, 25, 26, .25, .7)] });
+    });
+    return { time, cut, bodies, outlines };
+  };
+}
+
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
 
 /** Put irregular video frames on an even grid. Missing stretches stay null. */
@@ -74,15 +129,14 @@ export function trackingRate(milliseconds: number, fps = SAMPLE_FPS): number {
   return Math.max(.1, Math.min(1, 1000 / (Math.max(1, milliseconds) * fps * 1.25)));
 }
 
-/** Play the clip silently once and follow the dancer. A slow PC plays it slower instead of skipping steps. */
+/** Play the clip silently once and follow everyone in it. A slow PC plays it slower instead of skipping steps. */
 export async function trackVideo(video: HTMLVideoElement, model: PoseLandmarker, duration: number, signal: AbortSignal,
-  progress: (share: number, image?: NormalizedLandmark[]) => void): Promise<Tracked[]> {
-  const samples: Tracked[] = [];
-  const aspect = video.videoWidth / Math.max(1, video.videoHeight);
-  let stamp = performance.now();
+  progress: (share: number, people: NormalizedLandmark[][]) => void): Promise<Picture[]> {
+  const samples: Picture[] = [];
+  const look = createEye(model);
   // The first looks compile the model and can take many seconds. Do that before the clip moves.
   for (let i = 0; i < 4 && !signal.aborted; i++) {
-    model.detectForVideo(video, ++stamp);
+    look(video, 0);
     await new Promise(next => setTimeout(next, 0));
   }
   if (signal.aborted) return samples;
@@ -110,13 +164,10 @@ export async function trackVideo(video: HTMLVideoElement, model: PoseLandmarker,
       const last = samples.at(-1);
       if (!last || frame.mediaTime - last.time > .75 / SAMPLE_FPS) {
         const began = performance.now();
-        stamp = Math.max(stamp + 1, began);
         try {
-          const found = model.detectForVideo(video, stamp);
-          if (found.landmarks[0] && found.worldLandmarks[0]) {
-            samples.push(readBody(frame.mediaTime, found.landmarks[0], found.worldLandmarks[0], aspect));
-          }
-          progress(Math.min(1, frame.mediaTime / duration), found.landmarks[0]);
+          const { outlines, ...picture } = look(video, frame.mediaTime);
+          samples.push(picture);
+          progress(Math.min(1, frame.mediaTime / duration), outlines);
           // Leave room for drawing and for the rest of the page.
           const spent = performance.now() - began + 8;
           cost = cost ? cost * .8 + spent * .2 : spent;

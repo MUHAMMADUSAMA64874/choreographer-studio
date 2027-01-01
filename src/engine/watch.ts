@@ -1,6 +1,7 @@
 import type { NormalizedLandmark, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { createPlayClock } from './playClock';
-import { readBody, SAMPLE_FPS, type Tracked } from './videoPose';
+import type { Picture } from './dancers';
+import { createEye, SAMPLE_FPS } from './videoPose';
 import type { YouTubeClock } from './youtube';
 
 // Reads a dance from the video playing in this tab. The visitor shares the tab, the video plays once at normal
@@ -29,13 +30,16 @@ export async function shareTab(): Promise<MediaStream> {
 
 const soon = (seconds: number) => new Promise(resolve => setTimeout(resolve, seconds * 1000));
 
-export async function watchVideo({ stream, frame, player, duration, model, signal, onReady, onProgress }: {
-  stream: MediaStream; frame: Element; player: YouTubeClock; duration: number; model: PoseLandmarker; signal: AbortSignal;
-  onReady: (view: HTMLVideoElement) => void; onProgress: (share: number, body?: NormalizedLandmark[]) => void;
-}): Promise<{ seen: Tracked[]; sound: Float32Array }> {
+export async function watchVideo({ stream, frame, player, duration, load, signal, onReady, onProgress }: {
+  stream: MediaStream; frame: Element; player: YouTubeClock; duration: number; signal: AbortSignal;
+  /** Loads the tracker. The video cannot slow down, so a slow machine gets the light one. */
+  load: (size: 'full' | 'lite', people: number) => Promise<PoseLandmarker>;
+  onReady: (view: HTMLVideoElement) => void; onProgress: (share: number, people: NormalizedLandmark[][]) => void;
+}): Promise<{ seen: Picture[]; sound: Float32Array }> {
   const [picture] = stream.getVideoTracks();
   const clock = createPlayClock();
-  const seen: Tracked[] = [];
+  const seen: Picture[] = [];
+  let model: PoseLandmarker | undefined;
   const heard: { at: number; block: Float32Array }[] = [];
   const view = document.createElement('video');
   const audio = new AudioContext({ sampleRate: RATE });
@@ -48,7 +52,17 @@ export async function watchVideo({ stream, frame, player, duration, model, signa
     await view.play();
     onReady(view);
     // The first looks compile the tracker. Do that before the music starts.
-    for (let i = 0; i < 3; i++) { model.detectForVideo(view, performance.now()); await soon(0); }
+    let eye = createEye(model = await load('full', 4));
+    const cost = async () => {
+      let spent = 0;
+      for (let i = 0; i < 6; i++) { const from = performance.now(); eye(view, 0); if (i > 2) spent += performance.now() - from; await soon(0); }
+      return spent / 3;
+    };
+    if (await cost() > 1000 / SAMPLE_FPS * 1.5) {
+      model.close();
+      eye = createEye(model = await load('lite', 2));
+      await cost();
+    }
     signal.throwIfAborted();
 
     await audio.audioWorklet.addModule('/listen.js');
@@ -64,11 +78,9 @@ export async function watchVideo({ stream, frame, player, duration, model, signa
       const at = (meta.captureTime ?? now) / 1000;
       if (at - last > .75 / SAMPLE_FPS) {
         last = at;
-        const found = model.detectForVideo(view, performance.now());
-        if (found.landmarks[0] && found.worldLandmarks[0]) {
-          seen.push(readBody(at, found.landmarks[0], found.worldLandmarks[0], view.videoWidth / Math.max(1, view.videoHeight)));
-        }
-        onProgress(Math.min(1, player.getCurrentTime() / duration), found.landmarks[0]);
+        const { outlines, ...picture } = eye(view, at);
+        seen.push(picture);
+        onProgress(Math.min(1, player.getCurrentTime() / duration), outlines);
       }
       next = view.requestVideoFrameCallback(look);
     };
@@ -96,7 +108,10 @@ export async function watchVideo({ stream, frame, player, duration, model, signa
     if (!sound.some(v => Math.abs(v) > .002)) throw new Error('No sound came from the video. Unmute it and start again.');
     return {
       sound,
-      seen: seen.flatMap(body => { const time = clock.at(body.time); return time === null ? [] : [{ ...body, time }]; }),
+      seen: seen.flatMap(picture => {
+        const time = clock.at(picture.time);
+        return time === null ? [] : [{ ...picture, time, bodies: picture.bodies.map(body => ({ ...body, time })) }];
+      }),
     };
   } finally {
     over = true;
@@ -104,6 +119,7 @@ export async function watchVideo({ stream, frame, player, duration, model, signa
     view.cancelVideoFrameCallback(next);
     view.srcObject = null;
     stream.getTracks().forEach(track => track.stop());
+    model?.close();
     void audio.close();
     try { player.pauseVideo(); } catch { /* the player is already gone */ }
   }

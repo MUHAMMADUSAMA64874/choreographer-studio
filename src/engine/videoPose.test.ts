@@ -3,6 +3,11 @@ import { encodeWav, evenFrames, trackVideo, trackingRate, videoFileError, type T
 
 const sample = (time: number, hipX = .5, torso = .25): Tracked => ({ time, hipX, torso, w: Array(132).fill(0) });
 
+// The picture is sampled through a small canvas, which Node does not have.
+vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({
+  drawImage() {}, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+}) }) });
+
 function clip() {
   const controller = new AbortController();
   const video = Object.assign(new EventTarget(), {
@@ -10,7 +15,7 @@ function clip() {
     requestVideoFrameCallback: vi.fn((_fn: VideoFrameRequestCallback) => 8),
     cancelVideoFrameCallback: vi.fn(),
   });
-  const model = { detectForVideo: vi.fn() };
+  const model = { detectForVideo: vi.fn(() => ({ landmarks: [], worldLandmarks: [] })) };
   const run = () => trackVideo(video as unknown as HTMLVideoElement,
     model as unknown as Parameters<typeof trackVideo>[1], 10, controller.signal, vi.fn());
   return { run, controller, video, model };
@@ -18,7 +23,7 @@ function clip() {
 
 it('finishes during tracker warmup without starting the clip', async () => {
   const { run, controller, video, model } = clip();
-  model.detectForVideo.mockImplementationOnce(() => controller.abort());
+  model.detectForVideo.mockImplementationOnce(() => { controller.abort(); return { landmarks: [], worldLandmarks: [] }; });
   video.play.mockRejectedValueOnce(new Error('unexpected playback'));
   await expect(run()).resolves.toEqual([]);
   expect(video.play).not.toHaveBeenCalled();
