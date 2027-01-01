@@ -242,6 +242,9 @@ export function useSongLoading(deps: SongLoadingDeps) {
     return modeBlocked(mode, options, song.timingSource === 'manual') ? 'adaptive' : mode;
   }
 
+  const trackerShare = (label: string) => (share: number) =>
+    deps.setBusy(`${label}Downloading the body tracker, ${Math.round(share * 100)}%. Next time it is already here.`);
+
   /** Everyone's steps, one list per lead dancer. */
   const perDancer = (seen: Parameters<typeof findDancers>[0], seconds: number) => {
     const dancers = findDancers(seen);
@@ -264,7 +267,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
       const audio = await soundtrack(file);
       signal.throwIfAborted();
       deps.setBusy(label + 'Loading the body tracker…');
-      model = await loadPoseModel('full', PEOPLE).catch(() => {
+      model = await loadPoseModel('full', PEOPLE, trackerShare(label)).catch(() => {
         throw new Error('The body tracker could not load. Check your internet connection and try again.');
       });
       signal.throwIfAborted();
@@ -308,7 +311,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
     try {
       deps.setBusy('Loading the body tracker…');
       const { loadPoseModel } = await import('./poseModel');
-      const load: typeof loadPoseModel = (size, people) => loadPoseModel(size, people).catch(() => {
+      const load: typeof loadPoseModel = (size, people) => loadPoseModel(size, people, trackerShare('')).catch(() => {
         throw new Error('The body tracker could not load. Check your internet connection and try again.');
       });
       signal.throwIfAborted();
