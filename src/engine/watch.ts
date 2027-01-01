@@ -1,7 +1,7 @@
 import type { NormalizedLandmark, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { createPlayClock } from './playClock';
 import type { Picture } from './dancers';
-import { createEye, SAMPLE_FPS } from './videoPose';
+import { createEye, holdWhileHidden, SAMPLE_FPS } from './videoPose';
 import type { YouTubeClock } from './youtube';
 
 // Reads a dance from the video playing in this tab. The visitor shares the tab, the video plays once at normal
@@ -43,6 +43,7 @@ export async function watchVideo({ stream, frame, player, duration, load, signal
   const heard: { at: number; block: Float32Array }[] = [];
   const view = document.createElement('video');
   const audio = new AudioContext({ sampleRate: RATE });
+  const end = new AbortController();
   let timer = 0, next = 0, over = false;
   try {
     try {
@@ -88,6 +89,7 @@ export async function watchVideo({ stream, frame, player, duration, load, signal
     player.setPlaybackRate(1);
     player.seekTo(0, true);
     player.playVideo();
+    holdWhileHidden(() => player.pauseVideo(), () => player.playVideo(), end.signal);
     await new Promise<void>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       picture.addEventListener('ended', () => reject(new Error('Sharing stopped before the song ended. Start again and keep it on.')), { once: true });
@@ -115,6 +117,7 @@ export async function watchVideo({ stream, frame, player, duration, load, signal
     };
   } finally {
     over = true;
+    end.abort();
     clearInterval(timer);
     view.cancelVideoFrameCallback(next);
     view.srcObject = null;

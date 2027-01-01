@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { encodeWav, evenFrames, trackVideo, trackingRate, videoFileError, type Tracked } from './videoPose';
+import { encodeWav, evenFrames, holdWhileHidden, trackVideo, trackingRate, videoFileError, type Tracked } from './videoPose';
 
 const sample = (time: number, hipX = .5, torso = .25): Tracked => ({ time, hipX, torso, w: Array(132).fill(0) });
 
 // The picture is sampled through a small canvas, which Node does not have.
-vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({
+vi.stubGlobal('document', { addEventListener: vi.fn(), createElement: () => ({ getContext: () => ({
   drawImage() {}, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
 }) }) });
 
@@ -72,4 +72,19 @@ describe('dance video input', () => {
     expect(videoFileError({ name: 'a.mp3', size: 3 })).toMatch(/MP4/);
     expect(videoFileError({ name: 'a.MP4', size: 3 })).toBeNull();
   });
+});
+
+it('holds the video while the tab is hidden and lets go at the end', () => {
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  vi.stubGlobal('document', page);
+  const pause = vi.fn(), play = vi.fn(), end = new AbortController();
+  holdWhileHidden(pause, play, end.signal);
+  page.hidden = true; page.dispatchEvent(new Event('visibilitychange'));
+  expect(pause).toHaveBeenCalledOnce();
+  page.hidden = false; page.dispatchEvent(new Event('visibilitychange'));
+  expect(play).toHaveBeenCalledOnce();
+  end.abort();
+  page.hidden = true; page.dispatchEvent(new Event('visibilitychange'));
+  expect(pause).toHaveBeenCalledOnce();
+  vi.unstubAllGlobals();
 });

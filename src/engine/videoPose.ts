@@ -129,6 +129,11 @@ export function trackingRate(milliseconds: number, fps = SAMPLE_FPS): number {
   return Math.max(.1, Math.min(1, 1000 / (Math.max(1, milliseconds) * fps * 1.25)));
 }
 
+/** A hidden tab gets no pictures. Hold the video until the visitor is back, or those steps are lost. */
+export function holdWhileHidden(pause: () => void, play: () => void, signal: AbortSignal) {
+  document.addEventListener('visibilitychange', () => document.hidden ? pause() : play(), { signal });
+}
+
 /** Play the clip silently once and follow everyone in it. A slow PC plays it slower instead of skipping steps. */
 export async function trackVideo(video: HTMLVideoElement, model: PoseLandmarker, duration: number, signal: AbortSignal,
   progress: (share: number, people: NormalizedLandmark[][]) => void): Promise<Picture[]> {
@@ -143,9 +148,11 @@ export async function trackVideo(video: HTMLVideoElement, model: PoseLandmarker,
   let cost = 0;
   return new Promise((resolve, reject) => {
     let done = false;
+    const end = new AbortController();
     let pending: number | undefined;
     const release = () => {
       done = true;
+      end.abort();
       signal.removeEventListener('abort', finish);
       video.removeEventListener('ended', finish);
       video.removeEventListener('error', videoError);
@@ -181,6 +188,7 @@ export async function trackVideo(video: HTMLVideoElement, model: PoseLandmarker,
       pending = video.requestVideoFrameCallback(step);
       video.muted = true;
       video.play().catch(fail);
+      holdWhileHidden(() => video.pause(), () => void video.play().catch(fail), end.signal);
     } catch (error) { fail(error); }
   });
 }
