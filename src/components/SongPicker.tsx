@@ -198,7 +198,7 @@ function VideoForm({ onVideo, onCopy, onFile, onExternal, failedVideo, chooseLoc
     {copies ? <>
       <button type="submit" value="copy" className="picker-action">Copy this dance</button>
       <p>Your browser asks to share this tab. Choose <b>Allow</b> with tab audio on. The video plays once from start to end while the robot learns the steps. Next time it opens at once.</p>
-      <p>Best with one dancer in full view. Where the camera cuts away, Studio fills in its own steps. Only the movement and the beat are kept, no picture or sound.</p>
+      <p>Studio follows the two lead dancers and you choose who to learn. Close-ups give the arms only. Where the camera looks away, a step from the same song repeats. Only the movement and the beat are kept, no picture or sound.</p>
     </> : <p>Copying a dance from a link needs Chrome or Edge on a computer. On this device, use <b>Video file</b>.</p>}
     <details className="picker-own" open={!!failure || !copies}>
     <summary>Use the link for music only</summary>
@@ -273,11 +273,11 @@ function LearnPanel({ onLearn }: { onLearn: (files: File[]) => void }) {
       onDrop={event => { event.preventDefault(); setDragging(false); select(event.dataTransfer.files); }}>
       <Clapperboard size={38} strokeWidth={1.6} />
       <strong>Drop the song’s video here</strong>
-      <span>One dancer, head to toe, few camera cuts. MP4, MOV or WebM</span>
+      <span>One or two dancers, head to toe where possible. MP4, MOV or WebM</span>
       <span className="picker-action"><Upload size={16} /> Choose dance videos</span>
     </button>
     {error && <p role="alert">{error}</p>}
-    <p>The robot copies the dancer step by step. Where the camera cuts away, Studio fills in its own steps.</p>
+    <p>The robots copy the lead dancers step by step, and you choose who to learn. Where the camera looks away, a step from the same song repeats.</p>
     <p className="picker-privacy"><LockKeyhole size={15} />The video stays in this browser. Studio keeps only the movement and the soundtrack, also here.</p>
   </>;
 }

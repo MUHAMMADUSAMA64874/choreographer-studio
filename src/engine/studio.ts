@@ -7,7 +7,7 @@ type Song = AudioAnalysis & { audioSha256: string; bass: number[]; treble: numbe
 type Saved = { analysis: Song; audio?: Blob; updatedAt: number };
 type Packed = [json: string, roots: Float32Array, rotations: Float32Array, steps?: Float32Array];
 export type DanceRequest = { songId: string; bpm: number; beatOffsetSec: number; seed: number; style: string; flavour?: string };
-export type TrackedVideo = { songId: string; sampleFps: number; seed: number; frames: unknown[] };
+export type TrackedVideo = { songId: string; sampleFps: number; seed: number; dancers: { label: string; side: -1 | 1; frames: unknown[] }[] };
 
 export const AUDIO_TYPES = ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.webm', '.aac'];
 const RATE = 22050, MAX_BYTES = 80 * 1024 ** 2, STEP_SIZE = 16 * 135;
@@ -48,7 +48,9 @@ function run<T>(call: string, args: unknown[], signal?: AbortSignal): Promise<T>
 }
 
 /** Load the engine early, so the first song starts sooner. */
-export const warmUp = () => { run('start', []).catch(() => undefined); };
+let ready = false;
+export const warmUp = () => run('start', []).then(() => { ready = true; }, () => undefined);
+export const engineReady = () => ready;
 
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
 const digest = async (data: BufferSource) => hex(await crypto.subtle.digest('SHA-256', data));
@@ -186,11 +188,27 @@ export async function makeDance(request: DanceRequest, signal?: AbortSignal): Pr
 
 export async function danceFromVideo(video: TrackedVideo, signal?: AbortSignal) {
   const { analysis } = await song(video.songId);
-  const packed = await run<Packed>('from_video', [JSON.stringify(analysis), JSON.stringify(video.frames), video.sampleFps, video.seed], signal);
-  const { dance, report } = unpack(packed);
-  if (packed[3]?.length) await write('steps', analysis.audioSha256, packed[3]);
+  const made: { dance: ChoreoV1; report?: object }[] = [];
+  const steps: Float32Array[] = [];
+  for (const [i, { label, side, frames }] of video.dancers.entries()) {
+    try {
+      const packed = await run<Packed>('from_video', [JSON.stringify(analysis), JSON.stringify(frames), video.sampleFps, video.seed], signal);
+      const { dance, report } = unpack(packed);
+      Object.assign(dance.meta, { id: `${dance.meta.id}-${i + 1}`, dancer: label, side });
+      made.push({ dance, report });
+      if (packed[3]) steps.push(packed[3]);
+    } catch (error) {
+      // One lead is enough. The other may only pass through the picture.
+      if (signal?.aborted || (i === video.dancers.length - 1 && !made.length)) throw error;
+    }
+  }
+  const [{ dance, report }, second] = made;
+  if (second) dance.partner = second.dance;
+  const learned = new Float32Array(steps.reduce((n, s) => n + s.length, 0));
+  steps.reduce((at, s) => { learned.set(s, at); return at + s.length; }, 0);
+  if (learned.length) await write('steps', analysis.audioSha256, learned);
   await write('dances', analysis.audioSha256, dance);
-  return { dance, report: { ...report, learnedSteps: (await learnedSteps()).length / STEP_SIZE } };
+  return { dance, report: { ...report, dancers: made.length, learned: learned.length / STEP_SIZE, learnedSteps: (await learnedSteps()).length / STEP_SIZE } };
 }
 
 export async function importDance(file: File, songId?: string): Promise<{ dance: ChoreoV1; paired: boolean }> {
@@ -199,6 +217,7 @@ export async function importDance(file: File, songId?: string): Promise<{ dance:
   const roots: number[] = [], rotations: number[] = [];
   try {
     dance = JSON.parse(await file.text());
+    if (dance.partner?.motion?.frames?.length !== dance.motion.frames.length) delete dance.partner;
     for (const frame of dance.motion.frames) {
       if (frame.rootPos.length !== 3 || frame.rotations.length !== 22 || frame.rotations.some(q => q.length !== 4)) throw new Error();
       roots.push(...frame.rootPos);
@@ -206,7 +225,7 @@ export async function importDance(file: File, songId?: string): Promise<{ dance:
     }
   } catch { throw new Error('This file is not a dance exported from Studio.'); }
   const { frames: _, ...motion } = dance.motion;
-  await run('check', [JSON.stringify({ ...dance, motion }), Float64Array.from(roots), Float64Array.from(rotations)]);
+  await run('check', [JSON.stringify({ ...dance, motion, partner: undefined }), Float64Array.from(roots), Float64Array.from(rotations)]);
   dance.motion.skeleton = 'studio-22'; // earlier exports used another name for the same joints
   if (!dance.meta.audioSha256) return { dance, paired: false };
   const loaded = songId ? await song(songId) : null;

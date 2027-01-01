@@ -10,7 +10,8 @@ Give it a song's video and a 3D robot learns the dance from it. Watch the robot,
 
 ## What it does
 
-- **Copies the dance from a video.** Paste a YouTube link and share the tab, or open a video file. The video plays once while Studio follows the dancer. It works best with one dancer in full view. Where the camera cuts away, Studio fills in its own steps.
+- **Copies the dance from a video.** Paste a YouTube link and share the tab, or open a video file. The video plays once while Studio follows everyone in the picture.
+- **Keeps the two leads apart**, through camera cuts and side swaps, by their clothes and height. Both dance on stage, and you choose whose steps to learn. A close-up gives the arms only. Where the camera looks away, a step from the same song repeats, and the step says so.
 - **Finds the beat, sections and mood** of any MP3, WAV, M4A, OGG or FLAC file.
 - **Shows new steps for any song.** It writes a full routine in 8-counts, with names, cues and difficulty for every step.
 - **Seven kinds of movement**: music driven, AI dance, three styles of AI dance, a remix of steps from your own videos, and steps chosen by your own AI.

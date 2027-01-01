@@ -2,11 +2,14 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AudioAnalysis, ChoreoV1, LiveScoreFrame } from '../types/choreo';
 import type { FailedVideo, VideoChoice } from '../components/SongPicker';
 import type { YouTubeClock } from './youtube';
-import { analyze, copiedSong, danceFromVideo, heardSong, importDance, makeDance, openSong, savedDance, youtubeSong } from './studio';
+import { analyze, engineReady, warmUp, copiedSong, danceFromVideo, heardSong, importDance, makeDance, openSong, savedDance, youtubeSong } from './studio';
 import { modeBlocked, requestStyle, videoSummary, type MotionMode, type MotionOptions, type VideoReport } from './motionMode';
 import type { TrackView } from '../components/VideoTracker';
+import { findDancers } from './dancers';
 import { shareTab, watchVideo } from './watch';
 import { soundtrack, trackVideo, evenFrames, SAMPLE_FPS } from './videoPose';
+
+const PEOPLE = 4;
 
 export type VideoSource = VideoChoice & { key: number; file?: File };
 
@@ -187,7 +190,8 @@ export function useSongLoading(deps: SongLoadingDeps) {
     const signal = link?.signal ?? begin(file ? 'Listening for beats…' : 'Loading your last song…');
     try {
       const startup = !file && !link && !savedId;
-      if (link) deps.setBusy(file ? 'Listening for beats…' : 'Building the practice grid…');
+      if (file) listening('', signal);
+      else if (link) deps.setBusy('Building the practice grid…');
       const [found, initialOptions] = await Promise.all([
         file ? analyze(file, signal, link?.duration) : link ? youtubeSong(link.choice, link.duration) : openSong(savedId),
         // The first render still has the default options.
@@ -239,7 +243,23 @@ export function useSongLoading(deps: SongLoadingDeps) {
     return modeBlocked(mode, options, song.timingSource === 'manual') ? 'adaptive' : mode;
   }
 
-  /** Track one dancer in the user's own video, then teach the same steps on the robot. */
+  /** The first song of a new visitor waits for the engine. Say so, or a slow line looks like a fault. */
+  function listening(label: string, signal: AbortSignal) {
+    if (engineReady()) return deps.setBusy(label + 'Listening for beats…');
+    deps.setBusy(label + 'Downloading the dance engine. On a slow connection this takes a few minutes, once.');
+    void warmUp().then(() => { if (!signal.aborted) deps.setBusy(now => now.includes('dance engine') ? label + 'Listening for beats…' : now); });
+  }
+
+  const trackerShare = (label: string) => (share: number) =>
+    deps.setBusy(`${label}Downloading the body tracker, ${Math.round(share * 100)}%. Next time it is already here.`);
+
+  /** Everyone's steps, one list per lead dancer. */
+  const perDancer = (seen: Parameters<typeof findDancers>[0], seconds: number) => {
+    const dancers = findDancers(seen);
+    if (!dancers.length) throw new Error('No dancer was visible. Choose a video where the dancers fill more of the picture.');
+    return dancers.map(({ label, side, samples }) => ({ label, side, frames: evenFrames(samples, seconds) }));
+  };
+
   type Learned = { dance: ChoreoV1; report: VideoReport };
 
   // One clip. The caller owns the busy state, so a batch can carry on after a bad clip.
@@ -255,7 +275,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
       const audio = await soundtrack(file);
       signal.throwIfAborted();
       deps.setBusy(label + 'Loading the body tracker…');
-      model = await loadPoseModel('full').catch(() => {
+      model = await loadPoseModel('full', PEOPLE, trackerShare(label)).catch(() => {
         throw new Error('The body tracker could not load. Check your internet connection and try again.');
       });
       signal.throwIfAborted();
@@ -270,20 +290,19 @@ export function useSongLoading(deps: SongLoadingDeps) {
         Object.assign(video, { muted: true, playsInline: true, preload: 'auto', src: url });
       });
       signal.throwIfAborted();
-      deps.setBusy(label + 'Following the dancer. Keep this tab open.');
+      deps.setBusy(label + 'Following the dancers. Keep this tab open.');
       deps.setTracking({ video, share: 0, finish: () => stop.abort() });
       const seen = await trackVideo(video, model, video.duration, AbortSignal.any([signal, stop.signal]),
-        (share, body) => deps.setTracking(view => view?.video === video ? { ...view, share, body } : view));
+        (share, people) => deps.setTracking(view => view?.video === video ? { ...view, share, people } : view));
       deps.setTracking(view => view?.video === video ? null : view);
       signal.throwIfAborted();
-      if (!seen.length) throw new Error('No dancer found. Choose a clip showing one full-length dancer.');
-      deps.setBusy(label + 'Listening for beats…');
+      listening(label, signal);
       // Only save audio after the tracker has returned samples.
       const data = await analyze(audio, signal);
       signal.throwIfAborted();
       deps.setBusy(label + 'Teaching the steps to the robot…');
       const { dance, report } = await danceFromVideo(
-        { songId: data.songId, sampleFps: SAMPLE_FPS, seed: newSeed(), frames: evenFrames(seen, data.durationSec) }, signal) as Learned;
+        { songId: data.songId, sampleFps: SAMPLE_FPS, seed: newSeed(), dancers: perDancer(seen, data.durationSec) }, signal) as Learned;
       signal.throwIfAborted();
       return { data, dance, report, audio };
     } finally {
@@ -297,27 +316,27 @@ export function useSongLoading(deps: SongLoadingDeps) {
   }
 
   async function watchDance(stream: MediaStream, choice: VideoSource, player: YouTubeClock, duration: number, signal: AbortSignal) {
-    let model: import('@mediapipe/tasks-vision').PoseLandmarker | null = null;
     try {
       deps.setBusy('Loading the body tracker…');
       const { loadPoseModel } = await import('./poseModel');
-      model = await loadPoseModel('full').catch(() => {
+      const load: typeof loadPoseModel = (size, people) => loadPoseModel(size, people, trackerShare('')).catch(() => {
         throw new Error('The body tracker could not load. Check your internet connection and try again.');
       });
       signal.throwIfAborted();
-      deps.setBusy('Copying the steps while the video plays once. Keep this tab in front.');
       const { seen, sound } = await watchVideo({
-        stream, player, duration, model, signal, frame: document.querySelector('.video-dock .youtube-player')!,
-        onReady: video => deps.setTracking({ video, share: 0 }),
-        onProgress: (share, body) => deps.setTracking(view => view && { ...view, share, body }),
+        stream, player, duration, load, signal, frame: document.querySelector('.video-dock .youtube-player')!,
+        onReady: video => {
+          deps.setBusy('Copying the steps while the video plays once. Keep this tab in front.');
+          deps.setTracking({ video, share: 0 });
+        },
+        onProgress: (share, people) => deps.setTracking(view => view && { ...view, share, people }),
       });
       deps.setTracking(null);
-      if (!seen.length) throw new Error('No dancer was visible. Choose a video that shows a dancer from head to toe.');
-      deps.setBusy('Listening for beats…');
+      listening('', signal);
       const data = await heardSong(choice.id, player.getVideoData?.().title || choice.title, sound, signal);
       deps.setBusy('Teaching the steps to the robot…');
       const { dance, report } = await danceFromVideo(
-        { songId: data.songId, sampleFps: SAMPLE_FPS, seed: newSeed(), frames: evenFrames(seen, data.durationSec) }, signal) as Learned;
+        { songId: data.songId, sampleFps: SAMPLE_FPS, seed: newSeed(), dancers: perDancer(seen, data.durationSec) }, signal) as Learned;
       signal.throwIfAborted();
       player.seekTo(0, true);
       player.pauseVideo();
@@ -333,7 +352,6 @@ export function useSongLoading(deps: SongLoadingDeps) {
       if (!signal.aborted) deps.setStatusError(err instanceof Error ? err.message : 'Could not copy this dance.');
     } finally {
       stream.getTracks().forEach(track => track.stop());
-      model?.close();
       void deps.refreshOptions();
       if (!signal.aborted) {
         deps.setTracking(null);

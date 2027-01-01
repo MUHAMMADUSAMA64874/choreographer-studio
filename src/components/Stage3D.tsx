@@ -21,6 +21,8 @@ interface Stage3DProps {
   isPracticing: boolean;
   skin?: string;
   showSync?: boolean;
+  /** The second lead, drawn beside the one being learned. */
+  partner?: ChoreoV1;
   /** Stops drawing, so the body tracker gets the whole machine. */
   paused?: boolean;
 }
@@ -43,7 +45,7 @@ function limbScoreColor(score: number | undefined, isPracticing: boolean, glow =
   return '#fb7185';
 }
 
-function CameraRig({ preset }: { preset: CameraPreset }) {
+function CameraRig({ preset, two }: { preset: CameraPreset; two: boolean }) {
   const { camera, size } = useThree();
   const controls = useRef<React.ComponentRef<typeof OrbitControls> | null>(null);
   const turning = useRef(false);
@@ -52,9 +54,9 @@ function CameraRig({ preset }: { preset: CameraPreset }) {
     if (!(camera instanceof THREE.PerspectiveCamera)) return;
     const aspect = Math.max(.1, size.width / Math.max(1,size.height));
     // Allow room for a raised hand and a full lateral step on narrow stages.
-    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.max(1.36, 1.62 / aspect) / RADIUS));
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.max(1.36, (two ? 2.1 : 1.62) / aspect) / RADIUS));
     camera.updateProjectionMatrix();
-  }, [camera, size.width, size.height]);
+  }, [camera, size.width, size.height, two]);
 
   useEffect(() => { turning.current = preset !== 'orbit'; }, [preset]);
 
@@ -78,6 +80,8 @@ function CameraRig({ preset }: { preset: CameraPreset }) {
     target={[0,TARGET_Y,0]} />;
 }
 
+/** Two leads stand this far from the centre mark. */
+const SPREAD = .68;
 const HALL = 5.5;
 const WALL = 4;
 const DADO = 1.15;
@@ -145,7 +149,13 @@ function Robot({
   liveScore,
   isPracticing,
   skin,
+  place = 0,
+  leads = true,
 }: {
+  /** Metres to the side of the centre mark. */
+  place?: number;
+  /** The dancer to follow. Only this one lights the floor. */
+  leads?: boolean;
   readout?: React.RefObject<HTMLPreElement | null>;
   showSkeleton: boolean;
   choreo: ChoreoV1;
@@ -237,6 +247,7 @@ function Robot({
       mesh.position.set(tmpV.x, 0.004, tmpV.z);
       const sc = 0.9 + 0.14 * contact;
       mesh.scale.set(sc, sc, 1);
+      mesh.visible = leads;
       mat.opacity = contact * (0.28 + 0.6 * pulse);
     };
     updateRing(leftRingRef.current, leftRingMatRef.current, bones.leftFoot, bones.leftToes, lMinY);
@@ -259,7 +270,7 @@ function Robot({
         <ringGeometry args={[0.095, 0.122, 36]} />
         <meshBasicMaterial ref={rightRingMatRef} color="#ffc13d" transparent opacity={0.45} />
       </mesh>
-      <group scale={[mirror ? -1 : 1, 1, 1]}>
+      <group position={[mirror ? -place : place, 0, 0]} scale={[mirror ? -1 : 1, 1, 1]}>
         <primitive object={robot.root} />
       </group>
     </group>
@@ -300,6 +311,7 @@ export const Stage3D = React.memo(function Stage3D({
   isPracticing,
   skin,
   showSync,
+  partner,
   paused,
 }: Stage3DProps) {
   const testing = !!showSync;
@@ -346,9 +358,11 @@ export const Stage3D = React.memo(function Stage3D({
           readout={testing ? readout : undefined}
           choreo={choreo} currentTimeRef={currentTimeRef} mirror={mirror}
           showSkeleton={showSkeleton} liveScore={liveScore} isPracticing={isPracticing}
-          skin={skin}
+          skin={skin} place={partner ? SPREAD * (choreo.meta.side ?? -1) : 0}
         />
-        <CameraRig preset={cameraPreset} />
+        {partner && <Robot choreo={partner} currentTimeRef={currentTimeRef} mirror={mirror} showSkeleton={false} liveScore={null}
+          isPracticing={false} skin={skin === 'signal' ? 'classic' : 'signal'} place={SPREAD * (partner.meta.side ?? 1)} leads={false} />}
+        <CameraRig preset={cameraPreset} two={!!partner} />
       </Canvas>
       {testing && <pre key={choreo.meta.id} ref={readout}
         className="pointer-events-none absolute top-12 left-2 max-w-52 rounded-lg bg-black/80 p-2 text-xs leading-4 whitespace-pre-wrap text-[#fff]">

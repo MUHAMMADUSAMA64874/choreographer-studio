@@ -15,7 +15,8 @@ const player = `
       frame.replaceWith(this.canvas);
       this.audio = new AudioContext();
       const pen = this.canvas.getContext('2d');
-      const draw = () => { pen.fillStyle = 'hsl(' + performance.now() / 9 % 360 + ' 60% 50%)'; pen.fillRect(0, 0, 400, 400); requestAnimationFrame(draw); };
+      const draw = () => { const light = 40 + performance.now() / 50 % 12;
+        pen.fillStyle = 'hsl(0 80% ' + light + '%)'; pen.fillRect(0, 0, 150, 400); pen.fillStyle = 'hsl(220 80% ' + light + '%)'; pen.fillRect(150, 0, 150, 400); requestAnimationFrame(draw); };
       draw();
       setTimeout(() => events.onReady({ target: this }));
     }
@@ -47,8 +48,9 @@ const tracker = `
   export const loadPoseModel = async () => ({ close() {}, detectForVideo(video) {
     if (video.videoWidth < 200) throw new Error('The picture was not cropped to the player');
     const swing = Math.sin(performance.now() / 160) * .15;
-    const world = pose.map(([x, y], i) => ({ x, y: i > 12 && i < 23 ? y + swing * Math.sign(x) : y, z: i === 0 || i > 30 ? -.12 : 0, visibility: 1 }));
-    return { worldLandmarks: [world], landmarks: [world.map(p => ({ ...p, x: .5 + p.x / 2, y: .45 + p.y / 2 }))] };
+    const world = [1, -1].map(way => pose.map(([x, y], i) => ({ x, y: i > 12 && i < 23 ? y + way * swing * Math.sign(x) : y, z: i === 0 || i > 30 ? -.12 : 0, visibility: 1 })));
+    // She is on the left in red. He is on the right in blue, and taller.
+    return { worldLandmarks: world, landmarks: world.map((w, n) => w.map(p => ({ ...p, x: .26 + n * .48 + p.x / 5, y: .5 + p.y * (.4 + n * .08) }))) };
   } });
 `;
 
@@ -73,11 +75,18 @@ test('a link becomes the dance from its video, and opens at once the next time',
   await expect(page.locator('.studio-error').or(page.getByText('Steps from the video'))).toBeVisible({ timeout: 180_000 });
   await expect(page.locator('.studio-error')).toHaveCount(0);
   await expect(page.locator('.song strong')).toHaveText('Test video');
-  await expect(page.locator('.studio-notice')).toContainText(/Tracked [1-9]/);
+  await expect(page.locator('.studio-notice')).toContainText(/Two dancers found.*Copied [1-9]/);
   await expect(page.getByText('Steps from the video')).toBeVisible();
   const bpm = parseFloat(await page.locator('.song-tempo').innerText());
   expect(Math.abs(bpm - 120)).toBeLessThan(3);
   await page.screenshot({ path: 'test-results/copied.png' });
+
+  // Both leads are on stage, and one press learns the other one's steps.
+  const red = page.getByRole('button', { name: /Shorter, in red/ }), blue = page.getByRole('button', { name: /Taller, in blue/ });
+  await expect(red.or(blue).and(page.locator('[aria-pressed=true]'))).toHaveCount(1);
+  const other = await red.getAttribute('aria-pressed') === 'true' ? blue : red;
+  await other.click();
+  await expect(other).toHaveAttribute('aria-pressed', 'true');
 
   // Making up new steps is a separate choice, and the video's steps stay one press away.
   await page.getByText('Show new steps for this song').click();
@@ -88,5 +97,6 @@ test('a link becomes the dance from its video, and opens at once the next time',
   await page.reload();
   await copy();
   await expect(page.getByText('Steps from the video')).toBeVisible({ timeout: 60_000 });
+  await expect(red).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { plays?: number }).plays)).toBeUndefined();
 });

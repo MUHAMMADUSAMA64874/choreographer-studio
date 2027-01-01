@@ -1,6 +1,6 @@
 export type MotionMode = 'adaptive' | 'auto' | 'filmi' | 'isolation' | 'urban' | 'mine' | 'cloud';
 export type MotionOptions = { learnedSteps: number; ai?: boolean };
-export type VideoReport = { videoSteps: number; totalSteps: number; learned: number; learnedSteps: number };
+export type VideoReport = { videoSteps: number; totalSteps: number; learned: number; learnedSteps: number; armsOnly?: number; repeated?: number; dancers?: number };
 
 /** A step can be visible in the preview without enough clear frames to remix. */
 export function videoSummary(reports: VideoReport[]): string {
@@ -13,9 +13,13 @@ export function videoSummary(reports: VideoReport[]): string {
   // Each response includes the whole library. Reimporting a recording can replace a group.
   const library = reports.at(-1)?.learnedSteps ?? 0;
   const source = reports.length > 1 ? ` across ${reports.length} videos` : '';
-  return `Tracked ${tracked} of ${total} steps${source}.` + (tracked < total ? ' Studio filled the gaps.' : '') +
-    ` ${complete} complete 8-count${complete === 1 ? '' : 's'} in this import, ${library} in the library.` +
-    (library < 2 ? ' Remix needs at least 2.' : ' To mix them, open Show new steps and choose Remix my video steps.');
+  const only = reports.length === 1 ? reports[0] : undefined;
+  return (only?.dancers === 2 ? 'Two dancers found. Choose who to learn beside the steps. ' : '') +
+    `Copied ${tracked} of ${total} steps${source}.` +
+    (only?.armsOnly ? ` In ${only.armsOnly} of them the camera showed only the arms.` : '') +
+    (only?.repeated ? ` ${only.repeated} more repeat steps from this song, where the camera looked away.` : tracked < total ? ' Studio filled the gaps.' : '') +
+    (only ? '' : ` ${complete} complete 8-count${complete === 1 ? '' : 's'} in this import, ${library} in the library.` +
+    (library < 2 ? ' Remix needs at least 2.' : ' To mix them, open Show new steps and choose Remix my video steps.'));
 }
 
 export const MODES: { id: MotionMode; label: string; hint: string }[] = [

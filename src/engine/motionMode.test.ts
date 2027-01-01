@@ -18,18 +18,25 @@ describe('step modes', () => {
     expect(requestStyle('urban')).toEqual({ style: 'neural', flavour: 'urban' });
   });
   it('distinguishes tracked steps from complete phrases eligible for remix', () => {
-    const message = videoSummary([{ videoSteps: 3, totalSteps: 4, learned: 0, learnedSteps: 1 }]);
-    expect(message).toContain('Tracked 3 of 4');
+    const report = { videoSteps: 3, totalSteps: 4, learned: 0, learnedSteps: 1 };
+    const message = videoSummary([report, report]);
+    expect(message).toContain('Copied 6 of 8');
     expect(message).toContain('0 complete');
     expect(message).toContain('at least 2');
   });
   it('uses the final library size when clips replace earlier steps', () => {
     const report = { videoSteps: 3, totalSteps: 3, learned: 2, learnedSteps: 5 };
     const message = videoSummary([report, report]);
-    expect(message).toContain('Tracked 6 of 6');
+    expect(message).toContain('Copied 6 of 6');
     expect(message).toContain('4 complete');
     expect(message).toContain('5 in the library');
   });
+});
+
+it('says what the camera showed and what it missed', () => {
+  const message = videoSummary([{ videoSteps: 20, totalSteps: 30, learned: 9, learnedSteps: 9, armsOnly: 6, repeated: 10, dancers: 2 }]);
+  expect(message).toMatch(/Two dancers.*Copied 20 of 30.*6 of them.*only the arms.*10 more repeat/);
+  expect(message).not.toContain('library');
 });
 
 it('offers a personal AI once it is connected', () => {
