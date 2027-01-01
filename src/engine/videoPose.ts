@@ -129,8 +129,9 @@ export function trackingRate(milliseconds: number, fps = SAMPLE_FPS): number {
   return Math.max(.1, Math.min(1, 1000 / (Math.max(1, milliseconds) * fps * 1.25)));
 }
 
-/** A hidden tab gets no pictures. Hold the video until the visitor is back, or those steps are lost. */
-export function holdWhileHidden(pause: () => void, play: () => void, signal: AbortSignal) {
+/** Play only while the tab shows. A hidden tab gets no pictures, and those steps would be lost. */
+export function playWhileSeen(play: () => void, pause: () => void, signal: AbortSignal) {
+  if (!document.hidden) play();
   document.addEventListener('visibilitychange', () => document.hidden ? pause() : play(), { signal });
 }
 
@@ -187,8 +188,8 @@ export async function trackVideo(video: HTMLVideoElement, model: PoseLandmarker,
     try {
       pending = video.requestVideoFrameCallback(step);
       video.muted = true;
-      video.play().catch(fail);
-      holdWhileHidden(() => video.pause(), () => void video.play().catch(fail), end.signal);
+      // Leaving the tab can interrupt a start. That is not a fault.
+      playWhileSeen(() => void video.play().catch(error => { if (error?.name !== 'AbortError') fail(error); }), () => video.pause(), end.signal);
     } catch (error) { fail(error); }
   });
 }

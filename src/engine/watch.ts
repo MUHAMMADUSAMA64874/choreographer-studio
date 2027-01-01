@@ -1,7 +1,7 @@
 import type { NormalizedLandmark, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { createPlayClock } from './playClock';
 import type { Picture } from './dancers';
-import { createEye, holdWhileHidden, SAMPLE_FPS } from './videoPose';
+import { createEye, playWhileSeen, SAMPLE_FPS } from './videoPose';
 import type { YouTubeClock } from './youtube';
 
 // Reads a dance from the video playing in this tab. The visitor shares the tab, the video plays once at normal
@@ -88,8 +88,7 @@ export async function watchVideo({ stream, frame, player, duration, load, signal
     next = view.requestVideoFrameCallback(look);
     player.setPlaybackRate(1);
     player.seekTo(0, true);
-    player.playVideo();
-    holdWhileHidden(() => player.pauseVideo(), () => player.playVideo(), end.signal);
+    playWhileSeen(() => player.playVideo(), () => player.pauseVideo(), end.signal);
     await new Promise<void>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       picture.addEventListener('ended', () => reject(new Error('Sharing stopped before the song ended. Start again and keep it on.')), { once: true });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { encodeWav, evenFrames, holdWhileHidden, trackVideo, trackingRate, videoFileError, type Tracked } from './videoPose';
+import { encodeWav, evenFrames, playWhileSeen, trackVideo, trackingRate, videoFileError, type Tracked } from './videoPose';
 
 const sample = (time: number, hipX = .5, torso = .25): Tracked => ({ time, hipX, torso, w: Array(132).fill(0) });
 
@@ -74,17 +74,19 @@ describe('dance video input', () => {
   });
 });
 
-it('holds the video while the tab is hidden and lets go at the end', () => {
-  const page = Object.assign(new EventTarget(), { hidden: false });
+it('plays only while the tab shows, also when it starts hidden', () => {
+  const page = Object.assign(new EventTarget(), { hidden: true });
+  const show = (hidden: boolean) => { page.hidden = hidden; page.dispatchEvent(new Event('visibilitychange')); };
   vi.stubGlobal('document', page);
-  const pause = vi.fn(), play = vi.fn(), end = new AbortController();
-  holdWhileHidden(pause, play, end.signal);
-  page.hidden = true; page.dispatchEvent(new Event('visibilitychange'));
-  expect(pause).toHaveBeenCalledOnce();
-  page.hidden = false; page.dispatchEvent(new Event('visibilitychange'));
+  const play = vi.fn(), pause = vi.fn(), end = new AbortController();
+  playWhileSeen(play, pause, end.signal);
+  expect(play).not.toHaveBeenCalled();
+  show(false);
   expect(play).toHaveBeenCalledOnce();
-  end.abort();
-  page.hidden = true; page.dispatchEvent(new Event('visibilitychange'));
+  show(true);
   expect(pause).toHaveBeenCalledOnce();
+  end.abort();
+  show(false);
+  expect(play).toHaveBeenCalledOnce();
   vi.unstubAllGlobals();
 });
