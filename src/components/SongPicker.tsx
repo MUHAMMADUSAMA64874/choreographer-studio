@@ -273,7 +273,7 @@ function LearnPanel({ onLearn }: { onLearn: (files: File[]) => void }) {
       onDrop={event => { event.preventDefault(); setDragging(false); select(event.dataTransfer.files); }}>
       <Clapperboard size={38} strokeWidth={1.6} />
       <strong>Drop the song’s video here</strong>
-      <span>One dancer, head to toe, few camera cuts. MP4, MOV or WebM</span>
+      <span>One or two dancers, head to toe where possible. MP4, MOV or WebM</span>
       <span className="picker-action"><Upload size={16} /> Choose dance videos</span>
     </button>
     {error && <p role="alert">{error}</p>}
