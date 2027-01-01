@@ -48,7 +48,9 @@ function run<T>(call: string, args: unknown[], signal?: AbortSignal): Promise<T>
 }
 
 /** Load the engine early, so the first song starts sooner. */
-export const warmUp = () => { run('start', []).catch(() => undefined); };
+let ready = false;
+export const warmUp = () => run('start', []).then(() => { ready = true; }, () => undefined);
+export const engineReady = () => ready;
 
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
 const digest = async (data: BufferSource) => hex(await crypto.subtle.digest('SHA-256', data));

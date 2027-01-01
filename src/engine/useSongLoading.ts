@@ -2,7 +2,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AudioAnalysis, ChoreoV1, LiveScoreFrame } from '../types/choreo';
 import type { FailedVideo, VideoChoice } from '../components/SongPicker';
 import type { YouTubeClock } from './youtube';
-import { analyze, copiedSong, danceFromVideo, heardSong, importDance, makeDance, openSong, savedDance, youtubeSong } from './studio';
+import { analyze, engineReady, warmUp, copiedSong, danceFromVideo, heardSong, importDance, makeDance, openSong, savedDance, youtubeSong } from './studio';
 import { modeBlocked, requestStyle, videoSummary, type MotionMode, type MotionOptions, type VideoReport } from './motionMode';
 import type { TrackView } from '../components/VideoTracker';
 import { findDancers } from './dancers';
@@ -190,7 +190,8 @@ export function useSongLoading(deps: SongLoadingDeps) {
     const signal = link?.signal ?? begin(file ? 'Listening for beats…' : 'Loading your last song…');
     try {
       const startup = !file && !link && !savedId;
-      if (link) deps.setBusy(file ? 'Listening for beats…' : 'Building the practice grid…');
+      if (file) listening('', signal);
+      else if (link) deps.setBusy('Building the practice grid…');
       const [found, initialOptions] = await Promise.all([
         file ? analyze(file, signal, link?.duration) : link ? youtubeSong(link.choice, link.duration) : openSong(savedId),
         // The first render still has the default options.
@@ -242,6 +243,13 @@ export function useSongLoading(deps: SongLoadingDeps) {
     return modeBlocked(mode, options, song.timingSource === 'manual') ? 'adaptive' : mode;
   }
 
+  /** The first song of a new visitor waits for the engine. Say so, or a slow line looks like a fault. */
+  function listening(label: string, signal: AbortSignal) {
+    if (engineReady()) return deps.setBusy(label + 'Listening for beats…');
+    deps.setBusy(label + 'Downloading the dance engine. On a slow connection this takes a few minutes, once.');
+    void warmUp().then(() => { if (!signal.aborted) deps.setBusy(now => now.includes('dance engine') ? label + 'Listening for beats…' : now); });
+  }
+
   const trackerShare = (label: string) => (share: number) =>
     deps.setBusy(`${label}Downloading the body tracker, ${Math.round(share * 100)}%. Next time it is already here.`);
 
@@ -288,7 +296,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
         (share, people) => deps.setTracking(view => view?.video === video ? { ...view, share, people } : view));
       deps.setTracking(view => view?.video === video ? null : view);
       signal.throwIfAborted();
-      deps.setBusy(label + 'Listening for beats…');
+      listening(label, signal);
       // Only save audio after the tracker has returned samples.
       const data = await analyze(audio, signal);
       signal.throwIfAborted();
@@ -324,7 +332,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
         onProgress: (share, people) => deps.setTracking(view => view && { ...view, share, people }),
       });
       deps.setTracking(null);
-      deps.setBusy('Listening for beats…');
+      listening('', signal);
       const data = await heardSong(choice.id, player.getVideoData?.().title || choice.title, sound, signal);
       deps.setBusy('Teaching the steps to the robot…');
       const { dance, report } = await danceFromVideo(
