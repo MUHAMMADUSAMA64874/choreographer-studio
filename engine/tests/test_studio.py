@@ -131,9 +131,25 @@ def test_a_video_teaches_steps_that_can_be_remixed(song):
         ask_for(song, style="neural", flavour="mine", library=learned[:0])
 
 
+def test_a_film_song_keeps_close_ups_and_repeats_what_the_camera_missed(song):
+    frames = clip()
+    # Twelve seconds in full view, six cut off below the knee, then the camera leaves.
+    for row in frames[180:270]:
+        row["w"] = [.05 if i % 4 == 3 and i // 4 >= 27 else v for i, v in enumerate(row["w"])]
+    frames[270:] = [None] * (len(frames) - 270)
+    text, roots, turns, learned = asyncio.run(studio.from_video(json.dumps(song), json.dumps(frames), 15, 3))
+    result = json.loads(text)
+    report, steps = result["report"], result["dance"]["steps"]
+    assert report["armsOnly"] >= 1 and report["repeated"] >= 1
+    assert report["videoSteps"] + report["repeated"] == report["totalSteps"]
+    assert steps[-1]["callCue"].startswith("Repeat step")
+    speed = np.abs(np.diff(turns.reshape(-1, 22, 4), axis=0)).max()
+    assert speed < .3, "a borrowed step must not snap into place"
+
+
 @pytest.mark.parametrize("frames", [[None] * 60, [frame(body(), visibility=.1)] * 60])
 def test_a_video_without_a_whole_dancer_is_explained(song, frames):
-    with pytest.raises(ValueError, match="full-length dancer"):
+    with pytest.raises(ValueError, match="clear enough"):
         asyncio.run(studio.from_video(json.dumps(song), json.dumps(frames), 15, 3))
 
 
