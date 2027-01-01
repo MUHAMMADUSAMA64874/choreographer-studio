@@ -69,7 +69,12 @@ export interface ChoreoV1 {
     analysisSource?: 'neural' | 'acoustic' | 'hybrid' | 'timing';
     seed: number;
     createdAt: string;
+    /** Who this is in the video, by height and clothes, and the side they dance on. */
+    dancer?: string;
+    side?: -1 | 1;
   };
+  /** The other lead of the same video. */
+  partner?: ChoreoV1;
   audio: {
     bpm: number;
     beatOffsetSec: number;
