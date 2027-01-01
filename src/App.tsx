@@ -134,6 +134,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
     }
   }, [showCamera, coachVisible]);
   const [failedVideo, setFailedVideo] = useState<FailedVideo | null>(null);
+  const [together, setTogether] = useState(() => stored('choreo-together', true));
   const [savedMix, setSavedMix] = useState<ChoreoV1 | null>(null);
   const [mode, setMode] = useState<MotionMode>(() => {
     const saved = stored('choreo-motion', 'auto' as MotionMode);
@@ -316,6 +317,18 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
     }
   }
 
+  /** Learn the other lead's steps, from the same moment in the song. */
+  function swapDancer() {
+    const { partner, ...current } = choreo;
+    if (!partner || busy) return;
+    const at = currentTimeRef.current;
+    const next = { ...partner, partner: current };
+    setShowCamera(false);
+    setSavedMix(next);
+    install(next, audioUrl, false);
+    handleSeek(at);
+  }
+
   const seekTo = (seconds: number) => {
     setLoopStepId(null);
     handleSeek(seconds);
@@ -404,7 +417,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
               <Suspense fallback={<div className="stage-loading" role="status">Preparing the 3D stage…</div>}>
                 <Stage3D choreo={choreo} currentTimeRef={currentTimeRef} mirror={mirror} showSkeleton={showSkeleton}
                   cameraPreset={cameraPreset} audioRef={audioRef} liveScore={liveScore} isPracticing={isPracticing}
-                  skin={skin} showSync={showSync} paused={!!tracking} />
+                  skin={skin} showSync={showSync} partner={together ? choreo.partner : undefined} paused={!!tracking} />
               </Suspense>
             </ErrorBoundary>
             {/* This credit is the attribution required by the licence. Keep it visible. */}
@@ -482,7 +495,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
                   <small>{video ? 'Use the same edit to detect mood and beats.' : 'Switch to local audio to detect mood and beats.'}</small>
                 </> : isFromVideo(choreo) ? <>
                   <strong>Steps from the video</strong>
-                  <small>{activeStep?.id.startsWith('video-') ? 'This step is copied from the dancer.' : 'The dancer was hidden here. Studio made this step.'}</small>
+                  <small>{!activeStep?.id.startsWith('video-') ? 'The dancer was hidden here. Studio made this step.' : activeStep.cue}</small>
                 </> : (isAdaptive(choreo) || isNeural(choreo)) && activeStep?.mood ? <>
                   <strong>{formatGenre(choreo.meta.genre || 'Mixed')}<span className="mood">{activeStep.mood}</span></strong>
                   <small>{choreo.meta.analysisSource === 'neural' ? 'Mood estimate, ' : 'Acoustic estimate, '}{activeStep.mood === 'Still' ? 'rest' : (activeStep.flow ?? 0) > .66 ? 'sustained' :
@@ -492,6 +505,14 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
                   <small>Choose New steps to follow the music.</small>
                 </>}
               </div>
+              {choreo.partner && <div className="dancers">
+                <div role="group" aria-label="Dancer to learn">
+                  {[choreo, choreo.partner].sort((a, b) => (a.meta.side ?? 0) - (b.meta.side ?? 0)).map(dance =>
+                    <button key={dance.meta.id} type="button" disabled={!!busy} aria-pressed={dance === choreo}
+                      onClick={() => { if (dance !== choreo) swapDancer(); }}>{dance.meta.dancer}</button>)}
+                </div>
+                <label><input type="checkbox" checked={together} onChange={e => { setTogether(e.target.checked); persist('choreo-together', e.target.checked); }} /> Show both on stage</label>
+              </div>}
               {analysis.timingSource === 'manual' && !opening && <div className="audio-prompt">
                 <AudioPicker compactLabel={video ? 'Attach audio' : 'Use local file'} onFile={file => {
                   if (!video) return void loadSong(file);
@@ -504,7 +525,7 @@ function Studio({ initialChoreo }: { initialChoreo: ChoreoV1 }) {
                 <div className="phrase-energy"><span>Energy</span>
                   <meter min="0" max="1" aria-label="Phrase energy" value={activeStep.intensity} />
                 </div>}
-              {savedMix && savedMix.meta.id !== choreo.meta.id &&
+              {savedMix && savedMix.meta.id !== choreo.meta.id && !(isFromVideo(savedMix) && isFromVideo(choreo)) &&
                 <button type="button" title="Restore the saved dance and its timing" onClick={() => {
                   pause();
                   setShowVerifier(false);

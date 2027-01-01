@@ -732,3 +732,14 @@ dialog .text-cyan-200, dialog .text-cyan-300 { color: var(--accent); }
   .workspace:has(.video-dock):has(.video-tracker) { --side: 56vw; }
   .workspace:has(.video-tracker) .youtube-player { max-height: none; }
 }
+
+/* Two leads in one video: pick who to learn. */
+.song-reading:has(.dancers) { flex-wrap: wrap; }
+.song-reading .reading-copy:has(~ .dancers) { flex-basis: 100%; }
+.song-reading .dancers { display: grid; gap: 10px; flex: 1 0 100%; }
+.song-reading .dancers > div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.song-reading .dancers button { font-size: 14px; border: 0; padding: 10px 8px; font-weight: 600; background: var(--control); color: var(--text); border-radius: 4px; }
+.song-reading .dancers button:hover:enabled { background: var(--control-hover); }
+.song-reading .dancers button[aria-pressed=true] { background: var(--text); color: var(--ink); }
+.song-reading .dancers label { display: flex; align-items: center; gap: 8px; color: var(--soft); cursor: pointer; }
+.song-reading .dancers input { accent-color: var(--accent); width: 16px; height: 16px; }
