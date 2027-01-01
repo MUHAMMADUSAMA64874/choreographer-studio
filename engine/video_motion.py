@@ -122,11 +122,13 @@ def _prepare(frames: list, times: np.ndarray):
             continue
         sure = a[:, 3]
         # A close-up has no legs. Never invent them from a guess.
-        whole[i] = sure[CORE].min() >= .45 and np.sort(sure[LIMBS])[2] >= .30 and sure[[*ANKLES]].max() >= .30
+        whole[i] = sure[CORE].min() >= .45 and np.sort(sure[LIMBS])[2] >= .30 and sure[[*ANKLES]].max() >= .50
         upper[i] = whole[i] or (sure[[*SHOULDERS]].min() >= .6 and sure[[*ELBOWS]].min() >= .5
                                 and sure[[*WRISTS]].min() >= .3 and sure[[*HIPS]].min() >= .2)
         points[i] = a[:, :3] * [1, -1, -1]
         travel[i] = float(row["x"]) / STAGE_TRAVEL
+    # One lucky look in a close-up is a guess. Legs need company.
+    whole &= np.convolve(whole, np.ones(5), "same") >= 3
     if upper.sum() < 2:
         raise ValueError("No dancer was clear enough to copy. Choose a video that shows the whole body.")
 
