@@ -2,6 +2,7 @@ import type { NormalizedLandmark, Landmark, PoseLandmarker } from '@mediapipe/ta
 import type { Body, Picture } from './dancers';
 
 export const SAMPLE_FPS = 15;
+const MISSED = .3; // seconds of video that passed without a look
 export type Tracked = { time: number; w: number[]; hipX: number; torso: number };
 export type TrackedFrame = { w: number[]; x: number } | null;
 
@@ -166,16 +167,49 @@ export async function trackVideo(video: HTMLVideoElement, model: PoseLandmarker,
       if (pending !== undefined) video.cancelVideoFrameCallback(pending);
       video.pause();
     };
-    const finish = () => { if (!done) { release(); resolve(samples); } };
+    const finish = () => {
+      if (done) return;
+      // The end can arrive before the last pictures do.
+      const last = samples.at(-1)?.time ?? 0;
+      if (video.ended && !signal.aborted && duration - last > MISSED) {
+        if (pending !== undefined) video.cancelVideoFrameCallback(pending);
+        return void catchUp(last + 1 / SAMPLE_FPS, duration).catch(fail);
+      }
+      release(); resolve(samples);
+    };
     const fail = (error: unknown) => { if (!done) { release(); reject(error); } };
     const videoError = () => fail(new Error('The video stopped loading. Try an MP4 file.'));
     signal.addEventListener('abort', finish, { once: true });
     video.addEventListener('ended', finish, { once: true });
     video.addEventListener('error', videoError, { once: true });
+    /** A covered window gets a picture only now and then while the video runs on. Go back and look at every moment. */
+    const catchUp = async (from: number, to: number) => {
+      video.pause();
+      for (let time = from; time < to && !done && !signal.aborted; time += 1 / SAMPLE_FPS) {
+        await new Promise<void>(ready => {
+          video.addEventListener('seeked', () => ready(), { once: true, signal: end.signal });
+          end.signal.addEventListener('abort', () => ready(), { once: true });
+          video.currentTime = time;
+        });
+        if (done) return;
+        const { outlines, ...picture } = look(video, time);
+        samples.push(picture);
+        progress(Math.min(1, time / duration), outlines);
+      }
+      if (done || signal.aborted || to >= duration) return finish();
+      pending = video.requestVideoFrameCallback(step);
+      if (!document.hidden) await video.play();
+    };
     const step = (_: number, frame: VideoFrameCallbackMetadata) => {
       pending = undefined;
       if (done || signal.aborted || video.ended) return finish();
       const last = samples.at(-1);
+      if (frame.mediaTime - (last?.time ?? 0) > MISSED) {
+        // Stay with this slower way for a while: the window is probably still covered.
+        void catchUp((last?.time ?? 0) + 1 / SAMPLE_FPS, Math.min(duration, frame.mediaTime + 5))
+          .catch(error => { if (error?.name !== 'AbortError') fail(error); });
+        return;
+      }
       if (!last || frame.mediaTime - last.time > .75 / SAMPLE_FPS) {
         const began = performance.now();
         try {

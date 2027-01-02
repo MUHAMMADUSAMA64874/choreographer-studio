@@ -40,6 +40,22 @@ it('cancels pending frames and ignores late callbacks when playback fails', asyn
   expect(video.pause).toHaveBeenCalledTimes(1);
 });
 
+it('goes back for what a covered window missed', async () => {
+  const { run, video } = clip();
+  const media = Object.assign(video, { now: 0, ended: false });
+  Object.defineProperty(media, 'currentTime', { get: () => media.now, set: time => { media.now = time; queueMicrotask(() => video.dispatchEvent(new Event('seeked'))); } });
+  const result = run();
+  await vi.waitFor(() => expect(video.requestVideoFrameCallback).toHaveBeenCalled());
+  video.requestVideoFrameCallback.mock.calls[0][0](0, { mediaTime: .05 } as VideoFrameCallbackMetadata);
+  video.requestVideoFrameCallback.mock.calls[1][0](0, { mediaTime: 3 } as VideoFrameCallbackMetadata);
+  await vi.waitFor(() => expect(video.requestVideoFrameCallback).toHaveBeenCalledTimes(3));
+  media.ended = true;
+  video.dispatchEvent(new Event('ended'));
+  const times = (await result).map(picture => picture.time);
+  expect(times.length).toBeGreaterThan(145);
+  expect(Math.max(...times.slice(1).map((time, i) => time - times[i]))).toBeLessThan(.08);
+});
+
 describe('dance video input', () => {
   it('keeps cut-aways empty and fills an even grid', () => {
     const seen = Array.from({ length: 60 }, (_, i) => i / 15).filter(t => t < 1 || t > 2).map(t => sample(t));
