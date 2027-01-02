@@ -147,12 +147,25 @@ def test_a_film_song_keeps_close_ups_and_repeats_what_the_camera_missed(song):
     result = json.loads(text)
     report, steps = result["report"], result["dance"]["steps"]
     assert report["armsOnly"] >= 1 and report["repeated"] >= 1
-    assert report["videoSteps"] + report["repeated"] == report["totalSteps"]
+    assert report["videoSteps"] + report["partly"] + report["repeated"] == report["totalSteps"]
     assert steps[-1]["callCue"].startswith("Repeat step")
     speed = np.abs(np.diff(turns.reshape(-1, 22, 4), axis=0)).max()
     lowest = video_motion._leg_geometry(turns.reshape(-1, 22, 4).astype(float))[0].min()
     assert lowest > .75, "a close-up must not make the robot crouch"
     assert speed < .3, "a borrowed step must not snap into place"
+
+
+def test_a_song_cut_into_short_shots_still_gives_its_steps(song):
+    frames = clip()
+    # The camera shows the dancer for 1.4 seconds out of every 3, as a film song does.
+    frames = [row if i % 45 < 21 else None for i, row in enumerate(frames)]
+    text, roots, turns, learned = asyncio.run(studio.from_video(json.dumps(song), json.dumps(frames), 15, 3))
+    result = json.loads(text)
+    report = result["report"]
+    assert report["partly"] >= report["totalSteps"] * .7
+    assert all(s["id"].startswith("video-") for s in result["dance"]["steps"])
+    assert any("repeat to fill" in s["cue"] for s in result["dance"]["steps"])
+    assert np.abs(np.diff(turns.reshape(-1, 22, 4), axis=0)).max() < .3
 
 
 @pytest.mark.parametrize("frames", [[None] * 60, [frame(body(), visibility=.1)] * 60])
