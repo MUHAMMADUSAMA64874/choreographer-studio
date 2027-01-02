@@ -2,7 +2,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AudioAnalysis, ChoreoV1, LiveScoreFrame } from '../types/choreo';
 import type { FailedVideo, VideoChoice } from '../components/SongPicker';
 import type { YouTubeClock } from './youtube';
-import { analyze, engineReady, warmUp, copiedSong, danceFromVideo, heardSong, importDance, makeDance, openSong, savedDance, youtubeSong } from './studio';
+import { analyze, engineReady, warmUp, alreadyCopied, danceFromVideo, heardSong, importDance, makeDance, openSong, savedDance, youtubeSong } from './studio';
 import { modeBlocked, requestStyle, videoSummary, type MotionMode, type MotionOptions, type VideoReport } from './motionMode';
 import type { TrackView } from '../components/VideoTracker';
 import { findDancers } from './dancers';
@@ -106,7 +106,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
   /** Copy the dance of a YouTube video. A video copied before opens at once. */
   async function copyVideo(choice: VideoChoice) {
     try {
-      openVideo(choice, undefined, await copiedSong(choice.id).catch(() => undefined) ? undefined : await shareTab());
+      openVideo(choice, undefined, await alreadyCopied(choice.id).catch(() => false) ? undefined : await shareTab());
     } catch (err) {
       deps.setPickerOpen(false);
       deps.setStatusError((err as Error).message);
@@ -330,6 +330,7 @@ export function useSongLoading(deps: SongLoadingDeps) {
           deps.setTracking({ video, share: 0 });
         },
         onProgress: (share, people) => deps.setTracking(view => view && { ...view, share, people }),
+        onSecondLook: () => deps.setBusy('Your computer needs a slower look. The video plays once more at half speed. Keep this tab in front.'),
       });
       deps.setTracking(null);
       listening('', signal);

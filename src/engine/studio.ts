@@ -1,6 +1,7 @@
 import type { AudioAnalysis, ChoreoV1, MotionFrame } from '../types/choreo';
 import { askAi, savedAccount } from './ai';
 import { clear, read, readAll, remove, write } from './store';
+import type { VideoReport } from './motionMode';
 
 // Everything the page asks for: songs, saved dances and new steps. It all happens in this browser.
 type Song = AudioAnalysis & { audioSha256: string; bass: number[]; treble: number[]; expression: object };
@@ -111,6 +112,12 @@ const copied = (videoId: string) => 'yt_' + videoId;
 /** A song Studio has already copied the dance of. */
 export const copiedSong = async (videoId: string) => (await read<Saved>('songs', copied(videoId)))?.analysis;
 
+/** Dances copied before Studio could use short shots have no record of what was copied. They are worth copying again. */
+export async function alreadyCopied(videoId: string): Promise<boolean> {
+  const known = await copiedSong(videoId);
+  return !!known && !!(await savedDance(known.songId))?.meta.copied;
+}
+
 /** The beat and mood of a song heard once through the YouTube player. The sound itself is not kept. */
 export async function heardSong(videoId: string, title: string, sound: Float32Array, signal?: AbortSignal): Promise<AudioAnalysis> {
   const analysis: Song = { songId: copied(videoId), youtubeId: videoId, audioSha256: await digest(new TextEncoder().encode('heard:' + videoId)),
@@ -188,13 +195,13 @@ export async function makeDance(request: DanceRequest, signal?: AbortSignal): Pr
 
 export async function danceFromVideo(video: TrackedVideo, signal?: AbortSignal) {
   const { analysis } = await song(video.songId);
-  const made: { dance: ChoreoV1; report?: object }[] = [];
+  const made: { dance: ChoreoV1; report: VideoReport }[] = [];
   const steps: Float32Array[] = [];
   for (const [i, { label, side, frames }] of video.dancers.entries()) {
     try {
       const packed = await run<Packed>('from_video', [JSON.stringify(analysis), JSON.stringify(frames), video.sampleFps, video.seed], signal);
-      const { dance, report } = unpack(packed);
-      Object.assign(dance.meta, { id: `${dance.meta.id}-${i + 1}`, dancer: label, side });
+      const { dance, report } = unpack(packed) as { dance: ChoreoV1; report: VideoReport };
+      Object.assign(dance.meta, { id: `${dance.meta.id}-${i + 1}`, dancer: label, side, copied: report });
       made.push({ dance, report });
       if (packed[3]) steps.push(packed[3]);
     } catch (error) {
@@ -202,13 +209,15 @@ export async function danceFromVideo(video: TrackedVideo, signal?: AbortSignal) 
       if (signal?.aborted || (i === video.dancers.length - 1 && !made.length)) throw error;
     }
   }
-  const [{ dance, report }, second] = made;
+  // Open with the dancer the camera showed more of.
+  const known = ({ report: r }: { report: VideoReport }) => r.videoSteps + (r.partly ?? 0);
+  const [{ dance, report }, second] = made.sort((a, b) => known(b) - known(a));
   if (second) dance.partner = second.dance;
   const learned = new Float32Array(steps.reduce((n, s) => n + s.length, 0));
   steps.reduce((at, s) => { learned.set(s, at); return at + s.length; }, 0);
   if (learned.length) await write('steps', analysis.audioSha256, learned);
   await write('dances', analysis.audioSha256, dance);
-  return { dance, report: { ...report, dancers: made.length, learned: learned.length / STEP_SIZE, learnedSteps: (await learnedSteps()).length / STEP_SIZE } };
+  return { dance, report: { ...report, dancers: made.length, dancer: dance.meta.dancer, learned: learned.length / STEP_SIZE, learnedSteps: (await learnedSteps()).length / STEP_SIZE } };
 }
 
 export async function importDance(file: File, songId?: string): Promise<{ dance: ChoreoV1; paired: boolean }> {

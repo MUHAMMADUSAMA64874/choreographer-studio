@@ -9,7 +9,7 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--mute-audio'], args: ['--enabl
 const player = `
   window.YT = { Player: class {
     constructor(frame, { events }) {
-      this.events = events; this.time = 0; this.state = 5;
+      this.events = events; this.time = 0; this.state = 5; this.rate = 1;
       this.canvas = document.createElement('canvas');
       Object.assign(this.canvas.style, { width: '100%', height: '100%' });
       frame.replaceWith(this.canvas);
@@ -20,11 +20,12 @@ const player = `
       draw();
       setTimeout(() => events.onReady({ target: this }));
     }
-    getCurrentTime() { return this.state === 1 ? Math.min(12, this.time + (performance.now() - this.since) / 1000) : this.time; }
+    getCurrentTime() { return this.state === 1 ? Math.min(12, this.time + (performance.now() - this.since) / 1000 * this.rate) : this.time; }
     getDuration() { return 12; }
     getPlayerState() { if (this.state === 1 && this.getCurrentTime() >= 12) { this.time = 12; this.state = 0; } return this.state; }
     getVideoData() { return { title: 'Test video' }; }
-    getPlaybackRate() { return 1; } setPlaybackRate() {} getAvailablePlaybackRates() { return [1]; }
+    getPlaybackRate() { return this.rate; } getAvailablePlaybackRates() { return [.5, 1]; }
+    setPlaybackRate(rate) { this.time = this.getCurrentTime(); this.since = performance.now(); this.rate = rate; (window.rates ||= []).push(rate); }
     seekTo(t) { this.time = t; this.since = performance.now(); }
     pauseVideo() { this.time = this.getCurrentTime(); this.state = 2; this.events.onStateChange({ data: 2 }); }
     playVideo() {
@@ -47,6 +48,7 @@ const tracker = `
     [.1,0],[-.1,0],[.13,.42],[-.13,.42],[.15,.82],[-.15,.82],[.15,.86],[-.15,.86],[.16,.88],[-.16,.88]];
   export const loadPoseModel = async () => ({ close() {}, detectForVideo(video) {
     if (video.videoWidth < 200) throw new Error('The picture was not cropped to the player');
+    for (const until = performance.now() + 120; performance.now() < until;); // a slow computer
     const swing = Math.sin(performance.now() / 160) * .15;
     const world = [1, -1].map(way => pose.map(([x, y], i) => ({ x, y: i > 12 && i < 23 ? y + way * swing * Math.sign(x) : y, z: i === 0 || i > 30 ? -.12 : 0, visibility: 1 })));
     // She is on the left in red. He is on the right in blue, and taller.
@@ -74,6 +76,7 @@ test('a link becomes the dance from its video, and opens at once the next time',
   // Whichever comes first: the dance, or the reason there is none.
   await expect(page.locator('.studio-error').or(page.getByText('Steps from the video'))).toBeVisible({ timeout: 180_000 });
   await expect(page.locator('.studio-error')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { rates: number[] }).rates), 'a slow computer looks twice').toEqual([1, .5, 1]);
   await expect(page.locator('.song strong')).toHaveText('Test video');
   await expect(page.locator('.studio-notice')).toContainText(/Two dancers found.*Copied [1-9]/);
   await expect(page.getByText('Steps from the video')).toBeVisible();

@@ -11,9 +11,11 @@ type Run = { bodies: Body[]; look: number[]; weight: number; tall: number };
 
 const NEW_CLOTHES = .1;
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
-/** Clothes: brightness changes with the light, so colour counts for more. */
-const unlike = (a: number[], b: number[]) =>
-  Math.hypot(...a.map((v, i) => (v - b[i]) * (i % 3 ? 1.6 : .45))) / 2;
+/** Clothes: brightness changes with the light, so colour counts for more. A close-up shows only part of them. */
+const unlike = (a: number[], b: number[]) => {
+  const gaps = a.flatMap((v, i) => Number.isFinite(v) && Number.isFinite(b[i]) ? [(v - b[i]) * (i % 3 ? 1.6 : .45)] : []);
+  return gaps.length ? Math.hypot(...gaps) / 2 * Math.sqrt(a.length / gaps.length) : NEW_CLOTHES;
+};
 const overlap = (a: Run, b: Run) =>
   Math.min(a.bodies.at(-1)!.time, b.bodies.at(-1)!.time) - Math.max(a.bodies[0].time, b.bodies[0].time);
 
@@ -34,21 +36,23 @@ function follow(pictures: Picture[]): Run[] {
       const size = Math.max(.05, last.torso, body.torso);
       const moved = Math.hypot(body.hipX - last.hipX, body.hipY - last.hipY) / size;
       return { run, body, cost: moved + unlike(last.look, body.look) * 2, moved, size: body.torso / Math.max(.01, last.torso) };
-    })).filter(p => cut ? p.moved < .3 && p.size > .85 && p.size < 1.18 && unlike(p.run.at(-1)!.look, p.body.look) < NEW_CLOTHES : p.moved < 1.1 && p.size > .5 && p.size < 2).sort((a, b) => a.cost - b.cost);
+    })).filter(p => cut ? p.moved < .3 && p.size > .85 && p.size < 1.18 && unlike(p.run.at(-1)!.look, p.body.look) < NEW_CLOTHES * (p.moved < .12 ? 2 : 1) : p.moved < 1.1 && p.size > .5 && p.size < 2).sort((a, b) => a.cost - b.cost);
     const taken = new Set<unknown>();
     for (const { run, body } of pairs) {
       if (taken.has(run) || taken.has(body)) continue;
       taken.add(run).add(body);
       run.push(body);
     }
-    open = stays;
+    // Nobody from before a cut comes back into the same run, or one person would count as two.
+    if (cut) done.push(...stays.filter(run => !taken.has(run)));
+    open = cut ? stays.filter(run => taken.has(run)) : stays;
     for (const body of bodies) if (!taken.has(body)) {
       open.push([body]);
     }
   }
-  return [...done, ...open].filter(run => run.length > 5).map(bodies => ({
+  return [...done, ...open].filter(run => run.length > 2 && run.at(-1)!.time - run[0].time > .35).map(bodies => ({
     bodies, tall: median(bodies.map(b => b.tall)),
-    look: bodies[0].look.map((_, i) => median(bodies.map(b => b.look[i]))),
+    look: bodies[0].look.map((_, i) => median(bodies.map(b => b.look[i]).filter(Number.isFinite)) ?? NaN),
     // Leads are large, near the middle and stay on screen.
     weight: bodies.reduce((sum, b) => sum + b.tall * (1 - Math.min(.7, Math.abs(b.hipX - .89) * .6)), 0),
   }));
@@ -86,7 +90,7 @@ export function findDancers(pictures: Picture[]): Dancer[] {
   const taller = (a: Run, b: Run) => {
     const other = new Map(b.bodies.map(body => [body.time, body]));
     const ratios = a.bodies.flatMap(body => other.has(body.time) ? [body.tall / other.get(body.time)!.tall] : []);
-    return ratios.length > 5 ? median(ratios) : 1;
+    return ratios.length > 2 ? median(ratios) : 1;
   };
   const leads: Run[][] = duet ? [[duet[0]], [duet[1]]] : [[runs[0]]];
   const tallFirst = duet ? taller(duet[0], duet[1]) >= 1 : true;

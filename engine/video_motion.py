@@ -1,7 +1,8 @@
 """Turn body landmarks read from a dance video into Studio motion.
 
 The page works out who is who and passes the landmark numbers of one dancer. A film song cuts away all the time:
-a close-up still gives the arms, and an 8-count nobody saw repeats one that was seen in the same song.
+a close-up still gives the arms, a short shot repeats until its 8-count is full, and an 8-count nobody saw repeats
+one that was seen in the same song.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ LIMBS = [*ELBOWS, *WRISTS, *KNEES, *ANKLES]
 LEGS = range(25, 33)
 LEG_JOINTS = [0, 1, 2, 4, 5, 7, 8, 10, 11]  # the pelvis turns with the legs
 ARM_JOINTS = [j for j in range(22) if j not in LEG_JOINTS]
+FULL = .7  # the share of an 8-count that counts as seen
 REPEATS_FROM = 3  # fewer seen 8-counts than this would loop too obviously
 # Left and right joints of the 22-joint rig, for mirrored phrases.
 SWAP = np.array([0, 2, 1, 3, 5, 4, 6, 8, 7, 9, 11, 10, 12, 14, 13, 15, 17, 16, 19, 18, 21, 20])
@@ -160,20 +162,84 @@ def _steady(weight: np.ndarray, fps: float) -> np.ndarray:
     return gaussian_filter1d((gaussian_filter1d(weight, .22 * fps) > .5).astype(float), .12 * fps)
 
 
-def _repeat_seen(quats, roots, steps, parts, arms, legs, counts, fps):
+def _loop_short_shots(quats, roots, parts, arms, legs, counts):
+    """A film shot often shows only 2 to 7 counts. Repeat them on the beat to fill the 8-count, as dancers do."""
+    edges = np.flatnonzero(np.diff(np.r_[False, arms > .5, False].astype(int)))
+    shots = [(a, b - 1) for a, b in zip(edges[::2], edges[1::2])]
+    q, r = quats.copy(), roots.copy()
+    shown: dict[int, int] = {}
+    joins: list[int] = []
+    for i, part in enumerate(parts):
+        if float(arms[part].mean()) >= FULL:
+            continue
+        # The longest shot in this 8-count. It may start before it or run past it. Whole-body shots come first.
+        best = None
+        for a, b in shots:
+            inside = counts[min(b, part.stop - 1)] - counts[max(a, part.start)]
+            a = max(a, int(np.searchsorted(counts, counts[part.start] - 4)))
+            b = min(b, int(np.searchsorted(counts, counts[part.stop - 1] + 4)), len(counts) - 1)
+            length = 4 if counts[b] - counts[a] >= 3.7 else 2 if counts[b] - counts[a] >= 1.8 else 0
+            if length and inside >= 1:
+                rank = (length + 2 * (float(legs[a:b + 1].mean()) >= FULL), inside)
+                if best is None or rank > best[0]:
+                    best = rank, a, length
+        if best is None:
+            continue
+        _, a, length = best
+        at = np.arange(part.start, part.stop)
+        gaps = at[arms[part] <= .5]
+        wanted = counts[a] + (counts[gaps] - counts[a]) % length
+        x = np.clip(np.interp(wanted, counts, np.arange(len(counts))), 0, len(counts) - 1)
+        low = x.astype(int)
+        high = np.minimum(low + 1, len(counts) - 1)
+        q[gaps] = _mix_rotations(quats[low], quats[high], x - low)
+        r[gaps] = roots[low] + (roots[high] - roots[low]) * (x - low)[:, None]
+        jump = np.flatnonzero(np.abs(np.diff(x)) > 3) + 1
+        joins += [*gaps[jump], gaps[0], min(gaps[-1] + 1, len(q) - 1)]
+        shown[i] = max(1, round(float((arms[part] > .5).mean()) * 8))
+    return q, r, shown, joins
+
+
+def _ease_snaps(q, fps, limit=.2):
+    """Two poses that meet half a turn apart can flip in one frame. Spread such a turn over a fifth of a second."""
+    q = _continuous_quats(q)
+    for _ in range(4):
+        snaps = np.abs(np.diff(q, axis=0, prepend=q[:1])).max(axis=2) > limit
+        joints = np.flatnonzero(snaps.any(axis=0))
+        if not len(joints):
+            break
+        near = np.clip(gaussian_filter1d(snaps[:, joints].astype(float), .09 * fps, axis=0) * .09 * fps * 3.5, 0, 1)[..., None]
+        part = q[:, joints]
+        part = part + (gaussian_filter1d(part, .06 * fps, axis=0) - part) * near
+        q[:, joints] = part / np.maximum(1e-9, np.linalg.norm(part, axis=2, keepdims=True))
+    return q
+
+
+def _soften(q, r, joins, fps):
+    """Ease over the moments where one piece of movement meets another."""
+    marks = np.zeros(len(q))
+    marks[joins] = 1
+    near = np.clip(gaussian_filter1d(marks, .07 * fps) * .07 * fps * 2.5, 0, 1)
+    q = _continuous_quats(q)
+    q = q + (gaussian_filter1d(q, .07 * fps, axis=0) - q) * near[:, None, None]
+    r = r + (gaussian_filter1d(r, .07 * fps, axis=0) - r) * near[:, None]
+    return q / np.maximum(1e-9, np.linalg.norm(q, axis=2, keepdims=True)), r
+
+
+def _repeat_seen(quats, roots, steps, parts, arms, legs, counts, shown):
     """Fill 8-counts the camera missed with ones it showed, from the same part of the song where possible."""
-    seen = [float(arms[p].mean()) >= .7 for p in parts]
+    seen = [i in shown or float(arms[p].mean()) >= FULL for i, p in enumerate(parts)]
     donors = [i for i, ok in enumerate(seen) if ok and parts[i].stop - parts[i].start > 8]
     copied: dict[int, int] = {}
     if len(donors) < REPEATS_FROM:
-        return quats, roots, copied
+        return quats, roots, copied, []
     used = dict.fromkeys(donors, 0)
     for i, part in enumerate(parts):
         if seen[i]:
             continue
         same = [d for d in donors if steps[d].get("section") == steps[i].get("section")] or donors
         # Prefer whole-body steps, then the least used, then the closest in the song.
-        pick = min(same, key=lambda d: (used[d] + (float(legs[parts[d]].mean()) < .7), abs(d - i)))
+        pick = min(same, key=lambda d: (used[d] + (float(legs[parts[d]].mean()) < FULL / (1 + (d in shown))), abs(d - i)))
         used[pick] += 1
         copied[i] = pick
     q, r = quats.copy(), roots.copy()
@@ -184,14 +250,7 @@ def _repeat_seen(quats, roots, steps, parts, arms, legs, counts, fps):
         b = np.minimum(a + 1, source.stop - 1)
         q[part] = _mix_rotations(quats[a], quats[b], x - a)
         r[part] = roots[a] + (roots[b] - roots[a]) * (x - a)[:, None]
-    # Soften the joins between borrowed 8-counts.
-    joins = np.zeros(len(q))
-    joins[[parts[i].start for i in copied] + [min(parts[i].stop, len(q) - 1) for i in copied]] = 1
-    near = np.clip(gaussian_filter1d(joins, .07 * fps) * .07 * fps * 2.5, 0, 1)
-    q = _continuous_quats(q)
-    q = q + (gaussian_filter1d(q, .07 * fps, axis=0) - q) * near[:, None, None]
-    r = r + (gaussian_filter1d(r, .07 * fps, axis=0) - r) * near[:, None]
-    return q / np.maximum(1e-9, np.linalg.norm(q, axis=2, keepdims=True)), r, copied
+    return q, r, copied, [parts[i].start for i in copied] + [min(parts[i].stop, len(q) - 1) for i in copied]
 
 
 VISIBLE = .65  # quieter than this and the plain fallback name is more honest
@@ -286,14 +345,16 @@ def compose_from_video(song: dict, base: dict, frames: list, sample_fps: float) 
         q = np.empty_like(seen_q)
         for joints, weight in ((ARM_JOINTS, arms_w), (LEG_JOINTS, legs_w)):
             q[:, joints] = _mix_rotations(under_q[:, joints], seen_q[:, joints], weight, transition=False)
-        q /= np.maximum(1e-9, np.linalg.norm(q, axis=2, keepdims=True))
+        q = _ease_snaps(q / np.maximum(1e-9, np.linalg.norm(q, axis=2, keepdims=True)), fps)
         high, _, legs = _leg_geometry(q)
         place = np.column_stack((under_r[:, 0] * (1 - legs_w) + side * legs_w, high, under_r[:, 2] * (1 - legs_w)))
         return q, place, high, legs
 
     quats, roots, height, legs = over(base["motion"]["rotations"], base["motion"]["roots"])
-    fill_q, fill_r, repeats = _repeat_seen(quats, roots, steps, parts, arms_w, legs_w, counts, fps)
-    if repeats:
+    fill_q, fill_r, shown, joins = _loop_short_shots(quats, roots, parts, arms_w, legs_w, counts)
+    fill_q, fill_r, repeats, more = _repeat_seen(fill_q, fill_r, steps, parts, arms_w, legs_w, counts, shown)
+    if joins or more:
+        fill_q, fill_r = _soften(fill_q, fill_r, joins + more, fps)
         quats, roots, height, legs = over(fill_q, fill_r)
     _stabilize_support(roots, quats, fps)
     clear = np.stack([np.maximum(0, height + leg[6][:, 1]) for leg in legs], axis=1)
@@ -308,10 +369,15 @@ def compose_from_video(song: dict, base: dict, frames: list, sample_fps: float) 
                         label=f"Step {i + 1} - {arms}", cue=f"The camera looked away here. Repeat step {repeats[i] + 1}.",
                         callCue=f"Repeat step {repeats[i] + 1}.", reply="", replyCue="")
             continue
-        if float(arms_w[part].mean()) < .7:
+        if i in shown:
+            step.update(id=f"video-{i + 1}", moveName=f"{arms} · {feet}", gesture=arms, footwork=feet,
+                        label=f"Step {i + 1} - {arms}", cue=f"The camera showed {shown[i]} of these 8 counts. They repeat to fill the step.",
+                        callCue="Copied from a short shot.", reply="", replyCue="")
+            continue
+        if float(arms_w[part].mean()) < FULL:
             continue
         seen_steps += 1
-        half = float(legs_w[part].mean()) < .7
+        half = float(legs_w[part].mean()) < FULL
         half_steps += half
         spread = np.abs(np.diff(quats[part], axis=0)).sum(axis=(1, 2)).mean() * fps
         step.update(id=f"video-{i + 1}", moveName=f"{arms} · {feet}", gesture=arms, footwork=feet,
@@ -327,8 +393,8 @@ def compose_from_video(song: dict, base: dict, frames: list, sample_fps: float) 
             place = roots[at].copy()
             place[:, 0] -= place[:, 0].mean()
             learned.append(np.concatenate((six, place), axis=1).astype(np.float32))
-    if not seen_steps:
-        raise ValueError("The dancer was not visible for a whole 8-count. Try a longer or wider clip.")
+    if not seen_steps and not shown:
+        raise ValueError("The dancer was not visible long enough to copy a step. Try a longer or wider clip.")
     if not np.isfinite(roots).all() or not np.isfinite(quats).all():
         raise ValueError("The tracked movement was not usable. Try a clearer clip.")
     meta = dict(base["meta"], style=VIDEO_STYLE, planner="video-pose", generator="studio",
@@ -337,7 +403,7 @@ def compose_from_video(song: dict, base: dict, frames: list, sample_fps: float) 
                 videoSteps=seen_steps)
     dance = dict(base, meta=meta, steps=steps, motion=dict(base["motion"], roots=roots, rotations=quats))
     report = {"videoSteps": seen_steps, "totalSteps": len(steps), "tracked": round(tracked, 3), "learned": len(learned),
-              "armsOnly": half_steps, "repeated": len(repeats)}
+              "armsOnly": half_steps, "partly": len(shown), "repeated": len(repeats)}
     return dance, (np.stack(learned) if learned else np.empty((0, KEYFRAMES, 135), np.float32)), report
 
 

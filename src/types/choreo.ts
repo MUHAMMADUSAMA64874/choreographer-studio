@@ -72,6 +72,8 @@ export interface ChoreoV1 {
     /** Who this is in the video, by height and clothes, and the side they dance on. */
     dancer?: string;
     side?: -1 | 1;
+    /** How many steps came from the video, and how. */
+    copied?: object;
   };
   /** The other lead of the same video. */
   partner?: ChoreoV1;

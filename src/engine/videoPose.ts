@@ -2,6 +2,7 @@ import type { NormalizedLandmark, Landmark, PoseLandmarker } from '@mediapipe/ta
 import type { Body, Picture } from './dancers';
 
 export const SAMPLE_FPS = 15;
+const MISSED = .3; // seconds of video that passed without a look
 export type Tracked = { time: number; w: number[]; hipX: number; torso: number };
 export type TrackedFrame = { w: number[]; x: number } | null;
 
@@ -88,7 +89,7 @@ export function createEye(model: PoseLandmarker) {
         const [r, g, bl] = [0, 1, 2].map(k => data[(y * W + x) * 4 + k] / 255);
         seen.push([(r + g + bl) / 3, (r - g) / 2, (r + g) / 4 - bl / 2]);
       }
-      return [0, 1, 2].map(i => seen.length ? median(seen.map(s => s[i])) : 0);
+      return [0, 1, 2].map(i => seen.length > 5 ? median(seen.map(s => s[i])) : NaN); // outside the picture
     };
     stamp = Math.max(stamp + 1, performance.now());
     const found = model.detectForVideo(video, stamp);
@@ -110,17 +111,23 @@ export function createEye(model: PoseLandmarker) {
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
 
-/** Put irregular video frames on an even grid. Missing stretches stay null. */
+/** Put irregular video frames on an even grid. A slow PC looks less often, so short gaps are bridged. Longer ones stay null. */
 export function evenFrames(samples: Tracked[], duration: number, fps = SAMPLE_FPS): TrackedFrame[] {
   let at = 0;
   return Array.from({ length: Math.max(10, Math.ceil(duration * fps)) }, (_, i) => {
     const time = i / fps;
     while (at + 1 < samples.length && Math.abs(samples[at + 1].time - time) <= Math.abs(samples[at].time - time)) at++;
     const near = samples[at];
-    if (!near || Math.abs(near.time - time) > 0.75 / fps + .02) return null;
+    if (!near) return null;
+    const other = samples[near.time < time ? at + 1 : at - 1];
+    const gap = other ? Math.abs(other.time - near.time) : Infinity;
+    const bridge = gap < .36 && (near.time - time) * (other.time - time) <= 0;
+    if (!bridge && Math.abs(near.time - time) > 0.75 / fps + .02) return null;
     // A rolling torso length sets the scale, so a zoom does not become a side step.
     const size = median(samples.slice(Math.max(0, at - fps), at + fps + 1).map(s => s.torso));
-    return { w: near.w, x: size > .02 ? near.hipX / size * .5 : 0 };
+    const t = bridge ? Math.abs(time - near.time) / Math.max(1e-6, gap) : 0;
+    const mix = (a: number, b: number) => a + (b - a) * t;
+    return { w: bridge ? near.w.map((v, k) => mix(v, other.w[k])) : near.w, x: size > .02 ? (bridge ? mix(near.hipX, other.hipX) : near.hipX) / size * .5 : 0 };
   });
 }
 
@@ -160,16 +167,49 @@ export async function trackVideo(video: HTMLVideoElement, model: PoseLandmarker,
       if (pending !== undefined) video.cancelVideoFrameCallback(pending);
       video.pause();
     };
-    const finish = () => { if (!done) { release(); resolve(samples); } };
+    const finish = () => {
+      if (done) return;
+      // The end can arrive before the last pictures do.
+      const last = samples.at(-1)?.time ?? 0;
+      if (video.ended && !signal.aborted && duration - last > MISSED) {
+        if (pending !== undefined) video.cancelVideoFrameCallback(pending);
+        return void catchUp(last + 1 / SAMPLE_FPS, duration).catch(fail);
+      }
+      release(); resolve(samples);
+    };
     const fail = (error: unknown) => { if (!done) { release(); reject(error); } };
     const videoError = () => fail(new Error('The video stopped loading. Try an MP4 file.'));
     signal.addEventListener('abort', finish, { once: true });
     video.addEventListener('ended', finish, { once: true });
     video.addEventListener('error', videoError, { once: true });
+    /** A covered window gets a picture only now and then while the video runs on. Go back and look at every moment. */
+    const catchUp = async (from: number, to: number) => {
+      video.pause();
+      for (let time = from; time < to && !done && !signal.aborted; time += 1 / SAMPLE_FPS) {
+        await new Promise<void>(ready => {
+          video.addEventListener('seeked', () => ready(), { once: true, signal: end.signal });
+          end.signal.addEventListener('abort', () => ready(), { once: true });
+          video.currentTime = time;
+        });
+        if (done) return;
+        const { outlines, ...picture } = look(video, time);
+        samples.push(picture);
+        progress(Math.min(1, time / duration), outlines);
+      }
+      if (done || signal.aborted || to >= duration) return finish();
+      pending = video.requestVideoFrameCallback(step);
+      if (!document.hidden) await video.play();
+    };
     const step = (_: number, frame: VideoFrameCallbackMetadata) => {
       pending = undefined;
       if (done || signal.aborted || video.ended) return finish();
       const last = samples.at(-1);
+      if (frame.mediaTime - (last?.time ?? 0) > MISSED) {
+        // Stay with this slower way for a while: the window is probably still covered.
+        void catchUp((last?.time ?? 0) + 1 / SAMPLE_FPS, Math.min(duration, frame.mediaTime + 5))
+          .catch(error => { if (error?.name !== 'AbortError') fail(error); });
+        return;
+      }
       if (!last || frame.mediaTime - last.time > .75 / SAMPLE_FPS) {
         const began = performance.now();
         try {
