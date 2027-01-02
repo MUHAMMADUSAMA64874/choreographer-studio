@@ -10,7 +10,7 @@ Give it a song's video and a 3D robot learns the dance from it. Watch the robot,
 
 ## What it does
 
-- **Copies the dance from a video.** Paste a YouTube link and share the tab, or open a video file. The video plays once while Studio follows everyone in the picture.
+- **Copies the dance from a video.** Paste a YouTube link and share the tab, or open a video file. The video plays once while Studio follows everyone in the picture. On a slower computer it plays a second time at half speed, so quick steps are not missed. Short shots repeat on the beat until the 8-count is full.
 - **Keeps the two leads apart**, through camera cuts and side swaps, by their clothes and height. Both dance on stage, and you choose whose steps to learn. A close-up gives the arms only. Where the camera looks away, a step from the same song repeats, and the step says so.
 - **Finds the beat, sections and mood** of any MP3, WAV, M4A, OGG or FLAC file.
 - **Shows new steps for any song.** It writes a full routine in 8-counts, with names, cues and difficulty for every step.
@@ -34,7 +34,7 @@ Your browser may ask whether the site can reach apps on your device. Choose **Al
 
 ## What happens to a video
 
-Copying from a link needs Chrome or Edge on a computer. YouTube's own player plays the video, and the browser asks you before it shares the tab. Studio reads the picture and sound once, in memory, and keeps joint positions and beat times. It saves no picture or sound from YouTube. Check that you may use the video this way: the steps still belong to their choreographer, and YouTube's terms apply.
+Copying from a link needs Chrome or Edge on a computer. YouTube's own player plays the video, and the browser asks you before it shares the tab. Studio reads the picture and sound in memory and keeps joint positions and beat times. It saves no picture or sound from YouTube. Check that you may use the video this way: the steps still belong to their choreographer, and YouTube's terms apply.
 
 ## Run it on your computer
 
