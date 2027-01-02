@@ -34,8 +34,8 @@ describe('step modes', () => {
 });
 
 it('says what the camera showed and what it missed', () => {
-  const message = videoSummary([{ videoSteps: 20, totalSteps: 30, learned: 9, learnedSteps: 9, armsOnly: 6, repeated: 10, dancers: 2 }]);
-  expect(message).toMatch(/Two dancers.*Copied 20 of 30.*6 of them.*only the arms.*10 more repeat/);
+  const message = videoSummary([{ videoSteps: 20, totalSteps: 30, learned: 9, learnedSteps: 9, armsOnly: 6, partly: 4, repeated: 6, dancers: 2 }]);
+  expect(message).toMatch(/Two dancers.*Copied 20 of 30.*6 of them.*only the arms.*4 more come from short shots.*6 more repeat/);
   expect(message).not.toContain('library');
 });
 

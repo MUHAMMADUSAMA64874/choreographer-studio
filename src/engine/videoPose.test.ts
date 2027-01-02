@@ -49,6 +49,11 @@ describe('dance video input', () => {
     expect(frames[22]).toBeNull();
     expect(frames[45]).not.toBeNull();
   });
+  it('bridges the short gaps of a slow PC and still leaves a long one empty', () => {
+    const frames = evenFrames([0, .25, .5, 2, 2.25].map(t => ({ ...sample(t), w: Array(132).fill(t) })), 2.5);
+    expect(frames[2]!.w[0]).toBeCloseTo(2 / 15, 5);
+    expect(frames[20]).toBeNull();
+  });
   it('measures travel in body lengths, so distance from the camera does not matter', () => {
     const near = evenFrames(Array.from({ length: 30 }, (_, i) => sample(i / 15, .8, .4)), 2)[10]!.x;
     const far = evenFrames(Array.from({ length: 30 }, (_, i) => sample(i / 15, .4, .2)), 2)[10]!.x;

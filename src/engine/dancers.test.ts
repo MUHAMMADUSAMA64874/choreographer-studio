@@ -60,3 +60,15 @@ it('ignores an empty stage and a small body seen inside a close-up', () => {
   expect(found).toHaveLength(1);
   expect(who(found[0].samples)).toEqual([1]);
 });
+
+it('keeps two people two when stage lights pulse like camera cuts', () => {
+  for (const step of [.07, .15]) {
+    const pictures = Array.from({ length: Math.round(12 / step) }, (_, i) => {
+      const time = i * step, light = 1 + .23 * (i % 4 / 3);
+      const one = (hipX: number, tall: number, cloth: number[]) =>
+        ({ time, w: Array(132).fill(0), torso: .18, hipX, hipY: .5, tall, look: [...cloth, ...cloth].map(v => v * light) });
+      return { time, cut: i % 4 === 0, bodies: [one(.46, .24, [.35, .33, .2]), one(1.32, .29, [.37, -.13, -.28])] };
+    });
+    expect(findDancers(pictures).map(d => d.label).sort()).toEqual(['Shorter, in red', 'Taller, in blue']);
+  }
+});

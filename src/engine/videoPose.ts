@@ -88,7 +88,7 @@ export function createEye(model: PoseLandmarker) {
         const [r, g, bl] = [0, 1, 2].map(k => data[(y * W + x) * 4 + k] / 255);
         seen.push([(r + g + bl) / 3, (r - g) / 2, (r + g) / 4 - bl / 2]);
       }
-      return [0, 1, 2].map(i => seen.length ? median(seen.map(s => s[i])) : 0);
+      return [0, 1, 2].map(i => seen.length > 5 ? median(seen.map(s => s[i])) : NaN); // outside the picture
     };
     stamp = Math.max(stamp + 1, performance.now());
     const found = model.detectForVideo(video, stamp);
@@ -110,17 +110,23 @@ export function createEye(model: PoseLandmarker) {
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
 
-/** Put irregular video frames on an even grid. Missing stretches stay null. */
+/** Put irregular video frames on an even grid. A slow PC looks less often, so short gaps are bridged. Longer ones stay null. */
 export function evenFrames(samples: Tracked[], duration: number, fps = SAMPLE_FPS): TrackedFrame[] {
   let at = 0;
   return Array.from({ length: Math.max(10, Math.ceil(duration * fps)) }, (_, i) => {
     const time = i / fps;
     while (at + 1 < samples.length && Math.abs(samples[at + 1].time - time) <= Math.abs(samples[at].time - time)) at++;
     const near = samples[at];
-    if (!near || Math.abs(near.time - time) > 0.75 / fps + .02) return null;
+    if (!near) return null;
+    const other = samples[near.time < time ? at + 1 : at - 1];
+    const gap = other ? Math.abs(other.time - near.time) : Infinity;
+    const bridge = gap < .36 && (near.time - time) * (other.time - time) <= 0;
+    if (!bridge && Math.abs(near.time - time) > 0.75 / fps + .02) return null;
     // A rolling torso length sets the scale, so a zoom does not become a side step.
     const size = median(samples.slice(Math.max(0, at - fps), at + fps + 1).map(s => s.torso));
-    return { w: near.w, x: size > .02 ? near.hipX / size * .5 : 0 };
+    const t = bridge ? Math.abs(time - near.time) / Math.max(1e-6, gap) : 0;
+    const mix = (a: number, b: number) => a + (b - a) * t;
+    return { w: bridge ? near.w.map((v, k) => mix(v, other.w[k])) : near.w, x: size > .02 ? (bridge ? mix(near.hipX, other.hipX) : near.hipX) / size * .5 : 0 };
   });
 }
 
