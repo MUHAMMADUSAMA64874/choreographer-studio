@@ -197,8 +197,8 @@ function VideoForm({ onVideo, onCopy, onFile, onExternal, failedVideo, chooseLoc
     {failure && <p className="picker-failure" role="alert">{failure.message}</p>}
     {copies ? <>
       <button type="submit" value="copy" className="picker-action">Copy this dance</button>
-      <p>Your browser asks to share this tab. Choose <b>Allow</b> with tab audio on. The video plays once from start to end while the robot learns the steps. Next time it opens at once.</p>
-      <p>Studio follows the two lead dancers and you choose who to learn. Close-ups give the arms only. Where the camera looks away, a step from the same song repeats. Only the movement and the beat are kept, no picture or sound.</p>
+      <p>Your browser asks to share this tab. Choose <b>Allow</b> with tab audio on. The video plays from start to end while the robot learns the steps, and once more at half speed on a slower computer. Next time it opens at once.</p>
+      <p>Studio follows the two lead dancers and you choose who to learn. Close-ups give the arms only, and short shots repeat to fill a step. Where the camera looks away, a step from the same song repeats. Only the movement and the beat are kept, no picture or sound.</p>
     </> : <p>Copying a dance from a link needs Chrome or Edge on a computer. On this device, use <b>Video file</b>.</p>}
     <details className="picker-own" open={!!failure || !copies}>
     <summary>Use the link for music only</summary>
